@@ -1,0 +1,429 @@
+// ============================================================================
+// LOCAL PLAYER INPUT, POINTER LOCK, STANCES (SPRINT/CROUCH/JUMP)
+// ============================================================================
+const LocalInput = {
+    keys: {},
+    mouseDown: false,
+    freeAim: false,
+    crossX: 0,
+    crossY: 0,
+    pointerCaptured: false,
+    usingVirtualLock: false,
+    nativeLockBlocked: false,
+    escCooldownUntil: 0,
+    edgeTurn: 0
+};
+
+function updatePointerLockUI() {
+    const frame = document.getElementById('n64-frame');
+    const prompt = document.getElementById('pointer-lock-prompt');
+    const title = document.getElementById('pointer-lock-title');
+    const pill = document.getElementById('lock-indicator');
+
+    if (Match.state !== 'PLAYING') {
+        frame.classList.remove('pointer-locked');
+        prompt.classList.add('hidden');
+        return;
+    }
+
+    if (LocalInput.pointerCaptured) {
+        frame.classList.add('pointer-locked');
+        prompt.classList.add('hidden');
+        pill.textContent = LocalInput.usingVirtualLock ? 'MOUSE: PREVIEW LOCK [ESC]' : 'MOUSE: LOCKED [ESC TO RELEASE]';
+        pill.className = 'hidden sm:inline-block text-[11px] px-2 py-0.5 rounded bg-emerald-950 text-emerald-300 border border-emerald-600/60';
+    } else {
+        frame.classList.remove('pointer-locked');
+        prompt.classList.remove('hidden');
+        title.textContent = Date.now() < LocalInput.escCooldownUntil
+            ? 'ESC COOLDOWN — CLICK AGAIN TO LOCK'
+            : 'CLICK ARENA TO LOCK MOUSE';
+        pill.textContent = 'MOUSE: UNLOCKED (CLICK ARENA)';
+        pill.className = 'hidden sm:inline-block text-[11px] px-2 py-0.5 rounded bg-slate-800 text-amber-300 border border-amber-600/50';
+    }
+}
+
+function engagePointerLock() {
+    if (Match.state !== 'PLAYING' || LocalInput.pointerCaptured) return;
+    window.focus();
+    const canvas = renderer && renderer.domElement;
+    if (!canvas) return;
+
+    if (!LocalInput.nativeLockBlocked && canvas.requestPointerLock) {
+        try {
+            const p = canvas.requestPointerLock();
+            if (p && typeof p.then === 'function') {
+                p.then(() => {
+                    LocalInput.usingVirtualLock = false;
+                    LocalInput.pointerCaptured = true;
+                    updatePointerLockUI();
+                }).catch((err) => {
+                    if (err && err.name === 'SecurityError') {
+                        LocalInput.nativeLockBlocked = true;
+                        LocalInput.usingVirtualLock = true;
+                        LocalInput.pointerCaptured = true;
+                    } else {
+                        LocalInput.escCooldownUntil = Date.now() + 900;
+                        LocalInput.pointerCaptured = false;
+                    }
+                    updatePointerLockUI();
+                });
+                return;
+            }
+        } catch (e) {
+            LocalInput.nativeLockBlocked = true;
+        }
+    }
+
+    LocalInput.usingVirtualLock = true;
+    LocalInput.pointerCaptured = true;
+    updatePointerLockUI();
+}
+
+function releasePointerLock() {
+    LocalInput.pointerCaptured = false;
+    LocalInput.usingVirtualLock = false;
+    LocalInput.mouseDown = false;
+    LocalInput.freeAim = false;
+    LocalInput.edgeTurn = 0;
+    document.getElementById('edge-turn-left').classList.add('hidden');
+    document.getElementById('edge-turn-right').classList.add('hidden');
+    if (document.pointerLockElement && document.exitPointerLock) {
+        try { document.exitPointerLock(); } catch (e) {}
+    }
+    updatePointerLockUI();
+}
+
+function setupInputListeners() {
+    document.addEventListener('pointerlockchange', () => {
+        if (LocalInput.usingVirtualLock) return;
+        const locked = (document.pointerLockElement === (renderer && renderer.domElement));
+        LocalInput.pointerCaptured = locked;
+        if (!locked) {
+            LocalInput.mouseDown = false;
+            LocalInput.freeAim = false;
+        }
+        updatePointerLockUI();
+    });
+
+    document.addEventListener('pointerlockerror', () => {
+        if (LocalInput.usingVirtualLock) return;
+        LocalInput.nativeLockBlocked = true;
+        LocalInput.usingVirtualLock = true;
+        LocalInput.pointerCaptured = (Match.state === 'PLAYING');
+        updatePointerLockUI();
+    });
+
+    const frame = document.getElementById('n64-frame');
+    frame.addEventListener('click', (e) => {
+        if (Match.state !== 'PLAYING') return;
+        if (e.target.closest('button')) return;
+        SoundFX.init();
+        if (!LocalInput.pointerCaptured) {
+            engagePointerLock();
+        }
+    });
+
+    frame.addEventListener('mousedown', (e) => {
+        if (Match.state !== 'PLAYING' || !LocalInput.pointerCaptured) return;
+        if (e.target.closest('button')) return;
+        if (e.button === 0) {
+            LocalInput.mouseDown = true;
+            fireLocalPlayer();
+        } else if (e.button === 2) {
+            LocalInput.freeAim = true;
+            document.getElementById('cross-dot').classList.remove('hidden');
+        }
+    });
+
+    window.addEventListener('mouseup', (e) => {
+        if (e.button === 0) LocalInput.mouseDown = false;
+        if (e.button === 2) {
+            LocalInput.freeAim = false;
+            LocalInput.crossX = 0;
+            LocalInput.crossY = 0;
+            const ch = document.getElementById('hud-crosshair');
+            ch.style.left = '50%';
+            ch.style.top = '50%';
+            document.getElementById('cross-dot').classList.add('hidden');
+        }
+    });
+
+    frame.addEventListener('contextmenu', e => e.preventDefault());
+
+    window.addEventListener('mousemove', (e) => {
+        if (Match.state !== 'PLAYING' || !LocalInput.pointerCaptured) return;
+        const p = Match.localPlayer;
+        if (!p || p.dead) return;
+
+        const sens = LocalInput.freeAim ? 0.0018 : 0.0024;
+        if (LocalInput.freeAim) {
+            LocalInput.crossX = Math.max(-140, Math.min(140, LocalInput.crossX + e.movementX * 0.75));
+            LocalInput.crossY = Math.max(-105, Math.min(105, LocalInput.crossY + e.movementY * 0.75));
+            const ch = document.getElementById('hud-crosshair');
+            ch.style.left = `calc(50% + ${LocalInput.crossX}px)`;
+            ch.style.top = `calc(50% + ${LocalInput.crossY}px)`;
+        } else {
+            p.yaw -= e.movementX * sens;
+            p.pitch = Math.max(-1.25, Math.min(1.25, p.pitch - e.movementY * sens));
+        }
+
+        // Virtual-lock edge turning inside sandboxed iframes
+        if (LocalInput.usingVirtualLock) {
+            const rect = frame.getBoundingClientRect();
+            const relX = (e.clientX - rect.left) / rect.width;
+            if (relX < 0.14) LocalInput.edgeTurn = 1;
+            else if (relX > 0.86) LocalInput.edgeTurn = -1;
+            else LocalInput.edgeTurn = 0;
+            document.getElementById('edge-turn-left').classList.toggle('hidden', LocalInput.edgeTurn !== 1);
+            document.getElementById('edge-turn-right').classList.toggle('hidden', LocalInput.edgeTurn !== -1);
+        }
+    });
+
+    window.addEventListener('keydown', (e) => {
+        if (document.activeElement && document.activeElement.tagName === 'INPUT') return;
+
+        if (e.code === 'Escape' || e.code === 'Backquote') {
+            if (Match.state === 'PAUSED') {
+                toggleWatchMenu();
+            } else if (LocalInput.pointerCaptured) {
+                releasePointerLock();
+            }
+            return;
+        }
+
+        if (e.code === 'Tab' || e.code === 'KeyP') {
+            if (Match.state === 'PLAYING' || Match.state === 'PAUSED') {
+                e.preventDefault();
+                toggleWatchMenu();
+            }
+            return;
+        }
+
+        if (Match.state !== 'PLAYING') return;
+        const p = Match.localPlayer;
+        if (!p) return;
+
+        if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) {
+            e.preventDefault();
+        }
+
+        LocalInput.keys[e.code] = true;
+        if (e.repeat) return;
+
+        // CapsLock: Toggle Sprint
+        if (e.code === 'CapsLock') {
+            p.isSprinting = !p.isSprinting;
+            if (p.isSprinting) p.isCrouching = false;
+            updateStanceHUD(p);
+        }
+
+        // Shift: Toggle Crouch
+        if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') {
+            p.isCrouching = !p.isCrouching;
+            if (p.isCrouching) p.isSprinting = false;
+            updateStanceHUD(p);
+        }
+
+        // Space: Jump
+        if (e.code === 'Space' && p.grounded && !p.dead) {
+            p.velY = 6.9;
+            p.grounded = false;
+            p.isCrouching = false;
+            updateStanceHUD(p);
+        }
+
+        // Combat & Interaction Hotkeys
+        if (e.code === 'KeyR') startEntityReload(p);
+        if (e.code === 'KeyG') throwProximityMine(p);
+        if (e.code === 'KeyF') tryToggleNearestDoor(p);
+        if (e.code === 'Digit1') switchLocalWeapon(1);
+        if (e.code === 'Digit2') switchLocalWeapon(2);
+        if (e.code === 'Digit3') switchLocalWeapon(3);
+        if (e.code === 'Digit4') switchLocalWeapon(4);
+        if (e.code === 'Digit5') switchLocalWeapon(5);
+    });
+
+    window.addEventListener('keyup', (e) => {
+        LocalInput.keys[e.code] = false;
+        // macOS fires CapsLock keyup when turning LED off
+        if (e.code === 'CapsLock' && Match.state === 'PLAYING' && Match.localPlayer) {
+            const p = Match.localPlayer;
+            p.isSprinting = !p.isSprinting;
+            if (p.isSprinting) p.isCrouching = false;
+            updateStanceHUD(p);
+        }
+    });
+
+    // Touch controls for mobile/tablet
+    if ('ontouchstart' in window) {
+        const tc = document.getElementById('touch-controls');
+        tc.classList.remove('hidden');
+        tc.classList.add('flex');
+        tc.querySelectorAll('[data-touch]').forEach(btn => {
+            const code = btn.getAttribute('data-touch');
+            btn.addEventListener('touchstart', (e) => { e.preventDefault(); LocalInput.keys[code] = true; });
+            btn.addEventListener('touchend', (e) => { e.preventDefault(); LocalInput.keys[code] = false; });
+        });
+        document.getElementById('touch-fire').addEventListener('touchstart', (e) => { e.preventDefault(); fireLocalPlayer(); });
+        document.getElementById('touch-mine').addEventListener('touchstart', (e) => { e.preventDefault(); if (Match.localPlayer) throwProximityMine(Match.localPlayer); });
+        document.getElementById('touch-use').addEventListener('touchstart', (e) => { e.preventDefault(); if (Match.localPlayer) tryToggleNearestDoor(Match.localPlayer); });
+        document.getElementById('touch-swap').addEventListener('touchstart', (e) => {
+            e.preventDefault();
+            const p = Match.localPlayer;
+            if (!p) return;
+            const idx = (p.ownedWeapons.indexOf(p.activeWeapon) + 1) % p.ownedWeapons.length;
+            switchLocalWeapon(WEAPONS[p.ownedWeapons[idx]].slot);
+        });
+    }
+}
+
+function fireLocalPlayer() {
+    const p = Match.localPlayer;
+    if (!p || p.dead) return;
+    let aimDir;
+    if (LocalInput.freeAim) {
+        const rect = document.getElementById('n64-frame').getBoundingClientRect();
+        const ndcX = (LocalInput.crossX / (rect.width / 2));
+        const ndcY = -(LocalInput.crossY / (rect.height / 2));
+        const rc = new THREE.Raycaster();
+        rc.setFromCamera(new THREE.Vector2(ndcX, ndcY), camera);
+        aimDir = rc.ray.direction.clone();
+    } else {
+        aimDir = new THREE.Vector3(0, 0, -1).applyEuler(new THREE.Euler(p.pitch, p.yaw, 0, 'YXZ')).normalize();
+    }
+    fireCombatantWeapon(p, aimDir);
+}
+
+function tryToggleNearestDoor(ent) {
+    let best = null;
+    let bestD = 4.2;
+    blastDoors.forEach(d => {
+        const dist = Math.hypot(ent.pos.x - d.x, ent.pos.z - d.z);
+        if (dist < bestD) { bestD = dist; best = d; }
+    });
+    if (best) {
+        best.isOpen = !best.isOpen;
+        best.autoCloseTimer = best.isOpen ? 5.5 : 0;
+        SoundFX.playDoor();
+    }
+}
+
+function updateStanceHUD(p) {
+    const pill = document.getElementById('hud-stance-pill');
+    if (!pill || !p) return;
+    if (!p.grounded) {
+        pill.textContent = 'STANCE: AIRBORNE';
+        pill.className = 'n64-font text-sm sm:text-lg px-2.5 py-0.5 rounded bg-black/70 border border-amber-400/70 text-amber-300 tracking-wider';
+    } else if (p.isCrouching) {
+        pill.textContent = 'STANCE: CROUCHED';
+        pill.className = 'n64-font text-sm sm:text-lg px-2.5 py-0.5 rounded bg-black/70 border border-sky-400/70 text-sky-300 tracking-wider';
+    } else if (p.isSprinting) {
+        pill.textContent = 'STANCE: SPRINTING';
+        pill.className = 'n64-font text-sm sm:text-lg px-2.5 py-0.5 rounded bg-black/70 border border-emerald-400/70 text-emerald-300 tracking-wider';
+    } else {
+        pill.textContent = 'STANCE: STAND';
+        pill.className = 'n64-font text-sm sm:text-lg px-2.5 py-0.5 rounded bg-black/70 border border-amber-500/40 text-amber-200 tracking-wider';
+    }
+}
+
+function updateLocalPlayer(dt) {
+    const p = Match.localPlayer;
+    if (!p) return;
+
+    if (p.fireCooldown > 0) p.fireCooldown -= dt;
+    if (p.reloadTimer > 0) {
+        p.reloadTimer -= dt;
+        if (p.reloadTimer <= 0) finishEntityReload(p);
+    }
+
+    if (p.dead) {
+        p.respawnTimer -= dt;
+        document.getElementById('respawn-countdown').textContent = `RESPAWNING IN ${Math.max(1, Math.ceil(p.respawnTimer))}...`;
+        if (p.respawnTimer <= 0) respawnEntity(p);
+        return;
+    }
+
+    if (LocalInput.usingVirtualLock && LocalInput.edgeTurn !== 0 && LocalInput.pointerCaptured) {
+        p.yaw += LocalInput.edgeTurn * 2.1 * dt;
+    }
+
+    // Automatic fire when holding LMB
+    if (LocalInput.mouseDown && WEAPONS[p.activeWeapon].auto) {
+        fireLocalPlayer();
+    }
+
+    // Horizontal Movement
+    const fwd = new THREE.Vector3(-Math.sin(p.yaw), 0, -Math.cos(p.yaw));
+    const right = new THREE.Vector3(Math.cos(p.yaw), 0, -Math.sin(p.yaw));
+    const move = new THREE.Vector3();
+
+    if (LocalInput.keys['KeyW'] || LocalInput.keys['ArrowUp']) move.add(fwd);
+    if (LocalInput.keys['KeyS'] || LocalInput.keys['ArrowDown']) move.sub(fwd);
+    if (LocalInput.keys['KeyA'] || LocalInput.keys['ArrowLeft']) move.sub(right);
+    if (LocalInput.keys['KeyD'] || LocalInput.keys['ArrowRight']) move.add(right);
+
+    const moving = move.lengthSq() > 0.001;
+    let speed = 6.6;
+    if (p.isCrouching) speed = 3.6;
+    else if (p.isSprinting && moving) speed = 10.4;
+    if (LocalInput.freeAim) speed *= 0.45;
+
+    if (moving) {
+        move.normalize();
+        p.pos.addScaledVector(move, speed * dt);
+        p.walkCycle += (p.isSprinting ? 14 : (p.isCrouching ? 6 : 10)) * dt;
+    }
+
+    // Vertical Gravity & Floor / Crate / Catwalk Landing
+    p.velY -= 19.5 * dt;
+    p.pos.y += p.velY * dt;
+
+    resolveHorizontalCollisions(p.pos, 0.52);
+
+    const floorY = getArenaFloorHeight(p.pos.x, p.pos.z, p.pos.y);
+    if (p.pos.y <= floorY) {
+        p.pos.y = floorY;
+        p.velY = 0;
+        if (!p.grounded) {
+            p.grounded = true;
+            updateStanceHUD(p);
+        }
+    } else {
+        p.grounded = false;
+    }
+
+    // Smooth Crouch Eye-Height & Sprint FOV Kick
+    const targetEye = p.isCrouching ? 1.02 : 1.62;
+    p.eyeHeight = THREE.MathUtils.lerp(p.eyeHeight, targetEye, Math.min(1, dt * 12));
+
+    const targetFov = (p.isSprinting && moving) ? 74 : (LocalInput.freeAim ? 58 : 68);
+    if (Math.abs(camera.fov - targetFov) > 0.08) {
+        camera.fov = THREE.MathUtils.lerp(camera.fov, targetFov, Math.min(1, dt * 10));
+        camera.updateProjectionMatrix();
+    }
+
+    // Recoil recovery & Camera Horizon Lock (zero Z roll)
+    Match.recoilPitch = Math.max(0, Match.recoilPitch - dt * 0.45);
+    camera.position.set(p.pos.x, p.pos.y + p.eyeHeight, p.pos.z);
+    camera.rotation.set(p.pitch + Match.recoilPitch, p.yaw, 0, 'YXZ');
+
+    // Viewmodel Bob & Reload Dip
+    const bobX = moving && p.grounded ? Math.cos(p.walkCycle * 0.5) * 0.016 : 0;
+    const bobY = moving && p.grounded ? Math.sin(p.walkCycle) * 0.014 : 0;
+    const reloadDip = p.reloadTimer > 0 ? -0.18 : 0;
+    weaponViewGroup.position.x = THREE.MathUtils.lerp(weaponViewGroup.position.x, (LocalInput.freeAim ? 0.10 : 0.24) + bobX, 0.18);
+    weaponViewGroup.position.y = THREE.MathUtils.lerp(weaponViewGroup.position.y, -0.22 + bobY + reloadDip, 0.18);
+    weaponViewGroup.position.z = THREE.MathUtils.lerp(weaponViewGroup.position.z, -0.45 + Match.recoilPitch * 0.6, 0.22);
+
+    if (Match.muzzleTimer > 0) {
+        Match.muzzleTimer -= dt;
+        if (Match.muzzleTimer <= 0 && fpWeaponParts.flash) fpWeaponParts.flash.visible = false;
+    }
+
+    // Blast Door Prompt
+    let nearDoor = false;
+    blastDoors.forEach(d => {
+        if (Math.hypot(p.pos.x - d.x, p.pos.z - d.z) < 4.0) nearDoor = true;
+    });
+    document.getElementById('hud-center-prompt').classList.toggle('hidden', !nearDoor);
+}
