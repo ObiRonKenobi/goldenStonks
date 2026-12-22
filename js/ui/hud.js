@@ -102,15 +102,28 @@ function drawRadar() {
     ctx.fill();
 }
 
+const worldTagEls = {};
+const ALLY_TAG_CLASS = 'absolute -translate-x-1/2 -translate-y-full px-1.5 py-0.5 rounded text-[10px] font-bold border bg-sky-950/80 border-sky-400/75 text-sky-300';
+const AUREATE_TAG_CLASS = 'absolute -translate-x-1/2 -translate-y-full px-1.5 py-0.5 rounded text-[10px] font-bold border bg-amber-950/85 border-amber-400 text-amber-300';
+
+function clearWorldTags() {
+    const container = document.getElementById('world-tags');
+    if (container) container.innerHTML = '';
+    Object.keys(worldTagEls).forEach(id => { delete worldTagEls[id]; });
+}
+
 function updateWorldTags() {
     const container = document.getElementById('world-tags');
-    container.innerHTML = '';
     const p = Match.localPlayer;
-    if (!p || Match.state !== 'PLAYING') return;
+    if (!p || Match.state !== 'PLAYING') {
+        clearWorldTags();
+        return;
+    }
 
     const frame = document.getElementById('n64-frame');
     const w = frame.clientWidth;
     const h = frame.clientHeight;
+    const seen = {};
 
     Match.entities.forEach(ent => {
         if (ent.isLocal || ent.dead) return;
@@ -124,16 +137,28 @@ function updateWorldTags() {
 
         const sx = (worldPos.x * 0.5 + 0.5) * w;
         const sy = (-worldPos.y * 0.5 + 0.5) * h;
-        const tag = document.createElement('div');
-        tag.className = `absolute -translate-x-1/2 -translate-y-full px-1.5 py-0.5 rounded text-[10px] font-bold border ${
-            isAureate
-                ? 'bg-amber-950/85 border-amber-400 text-amber-300'
-                : 'bg-sky-950/80 border-sky-400/75 text-sky-300'
-        }`;
+        let tag = worldTagEls[ent.id];
+        if (!tag) {
+            tag = document.createElement('div');
+            container.appendChild(tag);
+            worldTagEls[ent.id] = tag;
+        }
+
+        const nextClass = isAureate ? AUREATE_TAG_CLASS : ALLY_TAG_CLASS;
+        if (tag.className !== nextClass) tag.className = nextClass;
+        const nextText = isAureate ? `★ AUREATE: ${ent.shortName}` : `▲ ALLY: ${ent.shortName.split(' ')[0]}`;
+        if (tag.textContent !== nextText) tag.textContent = nextText;
         tag.style.left = `${sx}px`;
         tag.style.top = `${sy}px`;
-        tag.textContent = isAureate ? `★ AUREATE: ${ent.shortName}` : `▲ ALLY: ${ent.shortName.split(' ')[0]}`;
-        container.appendChild(tag);
+        tag.hidden = false;
+        seen[ent.id] = true;
+    });
+
+    Object.keys(worldTagEls).forEach(id => {
+        if (seen[id]) return;
+        const tag = worldTagEls[id];
+        if (tag.parentNode) tag.parentNode.removeChild(tag);
+        delete worldTagEls[id];
     });
 }
 
@@ -201,6 +226,7 @@ function checkMatchVictory() {
 function endMatchDebrief(winnerText) {
     Match.state = 'DEBRIEF';
     releasePointerLock();
+    clearWorldTags();
     document.getElementById('ingame-hud').classList.add('hidden');
     document.getElementById('watch-screen').classList.add('hidden');
     document.getElementById('debrief-screen').classList.remove('hidden');

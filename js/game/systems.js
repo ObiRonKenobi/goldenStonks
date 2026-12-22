@@ -42,7 +42,7 @@ function updateWorldSystems(dt) {
                         if (ent.ammo[w.id]) ent.ammo[w.id].reserve = Math.min(w.maxReserve, ent.ammo[w.id].reserve + w.magSize * 2);
                     });
                     taken = true;
-                } else if (pk.type === 'weapon') {
+                } else if (pk.type === 'weapon' && !ent.isWaveEnemy) {
                     if (!ent.ownedWeapons.includes(pk.weaponId)) ent.ownedWeapons.push(pk.weaponId);
                     const w = WEAPONS[pk.weaponId];
                     ent.ammo[pk.weaponId].reserve = Math.min(w.maxReserve, ent.ammo[pk.weaponId].reserve + w.magSize * 2);

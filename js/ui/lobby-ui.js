@@ -79,6 +79,7 @@ function launchMatch() {
     document.getElementById('watch-screen').classList.add('hidden');
     document.getElementById('ingame-hud').classList.remove('hidden');
     document.getElementById('hud-killfeed').innerHTML = '';
+    clearWorldTags();
 
     Match.state = 'PLAYING';
     updateStanceHUD(Match.localPlayer);
@@ -90,6 +91,7 @@ function launchMatch() {
 function returnToRoomLobby() {
     Match.state = 'LOBBY';
     releasePointerLock();
+    clearWorldTags();
     document.getElementById('ingame-hud').classList.add('hidden');
     document.getElementById('watch-screen').classList.add('hidden');
     document.getElementById('debrief-screen').classList.add('hidden');
