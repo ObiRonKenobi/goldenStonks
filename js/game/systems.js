@@ -58,7 +58,7 @@ function updateWorldSystems(dt) {
                 if (taken) {
                     pk.active = false;
                     pk.mesh.visible = false;
-                    pk.respawnTimer = pk.isAureate ? 999 : 14;
+                    pk.respawnTimer = pk.isAureate ? 999 : 22;
                     if (ent.isLocal) {
                         SoundFX.playPickup(!!pk.isAureate);
                         flashScreen(pk.isAureate ? 'rgba(255,215,0,0.28)' : 'rgba(52,211,153,0.18)');

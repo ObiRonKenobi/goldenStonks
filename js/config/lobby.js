@@ -1,7 +1,7 @@
 // ============================================================================
 // MATCH SETTINGS & ROOM SLOTS
 // ============================================================================
-const MATCH_MODES = ['squad_versus', 'coop_survival', 'ffa', 'aureate_gun'];
+const MATCH_MODES = ['squad_versus', 'coop_survival', 'ffa', 'aureate_gun', 'live_twice'];
 const LOADOUT_SETS = ['standard', 'automatics', 'heavy'];
 
 const LobbyConfig = {
@@ -12,6 +12,8 @@ const LobbyConfig = {
     scoreLimit: 10,
     licenseToKill: false,
     radarEnabled: true,
+    autoAimEnabled: true,
+    lookSens: 1,
     bigHeadMode: false,
     paintballMode: false,
     botSkill: 1,            // 0: Operative, 1: 00-Agent, 2: 00-Stonks
@@ -41,6 +43,10 @@ function isAuthoritativeSim() {
 
 function isRemoteHuman(ent) {
     return !!(ent && ent.isRemote);
+}
+
+function isSoloDeathmatch() {
+    return LobbyConfig.mode === 'ffa' || LobbyConfig.mode === 'aureate_gun' || LobbyConfig.mode === 'live_twice';
 }
 
 function humanSlotCount() {

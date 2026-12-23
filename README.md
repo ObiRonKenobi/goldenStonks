@@ -20,7 +20,8 @@ Desktop with pointer lock is the supported target. Touch controls exist, but mou
 - **Co-op Syndicate Waves:** all agents against waves of enemies
 - **Free-for-All Deathmatch:** every agent for themselves
 - **Man With Aureate Gun:** fight over a one-shot gold pistol
-- **Surprise:** picks one of the four modes at random on each launch
+- **You Only Live Twice:** every agent has 2 lives; last agent standing wins
+- **Surprise:** picks one of the five modes at random on each launch
 
 ## Loadouts
 
@@ -36,12 +37,12 @@ The Aureate Gun is a fifth arena weapon. It appears only in Man With Aureate Gun
 | Input | Action |
 | --- | --- |
 | WASD | Move |
-| Mouse | Aim |
+| Mouse | Look. Auto-aim pulls toward a nearby visible enemy unless free-aim is held |
 | Left click | Fire |
-| Right click | Free-aim |
+| Right click | Free-aim. The crosshair appears only in this mode |
 | Space | Jump, or respawn while dead |
 | Shift | Toggle crouch |
-| Caps Lock | Toggle sprint |
+| V | Slap |
 | 1-5 | Switch weapon |
 | R | Reload |
 | G | Place proximity mine |

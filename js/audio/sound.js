@@ -217,6 +217,31 @@ const SoundFX = {
         }
     },
 
+    playFootstep(crouched = false) {
+        if (!this.sfxOn || !this.ctx || !this.sfxBus) return;
+        const t = this.ctx.currentTime;
+        this._noiseLayer(this.sfxBus, t, crouched ? 0.035 : 0.055, 'lowpass', crouched ? 280 : 420, 180, 0.9, crouched ? 0.08 : 0.13, 0.002, true);
+    },
+
+    playRadarPing(dist = 8) {
+        if (!this.sfxOn || !this.ctx) return;
+        const t = this.ctx.currentTime;
+        const osc = this.ctx.createOscillator();
+        const g = this.ctx.createGain();
+        osc.type = 'square';
+        osc.frequency.setValueAtTime(dist < 5 ? 1480 : 1180, t);
+        g.gain.setValueAtTime(0.045, t);
+        g.gain.exponentialRampToValueAtTime(0.002, t + 0.09);
+        osc.connect(g); g.connect(this.ctx.destination);
+        osc.start(t); osc.stop(t + 0.1);
+    },
+
+    playSlap() {
+        if (!this.sfxOn || !this.ctx || !this.sfxBus) return;
+        const t = this.ctx.currentTime;
+        this._noiseLayer(this.sfxBus, t, 0.07, 'bandpass', 900, 400, 1.1, 0.28, 0.002, true);
+    },
+
     playWeaponSwap() {
         if (!this.sfxOn || !this.ctx || !this.sfxBus) return;
         const t = this.ctx.currentTime;

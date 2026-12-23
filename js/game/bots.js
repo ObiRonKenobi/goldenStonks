@@ -1,6 +1,67 @@
 // ============================================================================
 // BOT PEER AI
 // ============================================================================
+const BOT_WEAPON_RANK = { s9: 1, kf7: 2, zmg: 3, magnum: 4, aureate: 5 };
+
+function botWeaponRank(weaponId) {
+    return BOT_WEAPON_RANK[weaponId] || 0;
+}
+
+function selectBestBotWeapon(bot) {
+    if (!bot || !bot.ownedWeapons || !bot.ownedWeapons.length) return;
+    let bestId = bot.activeWeapon;
+    let bestRank = -1;
+    bot.ownedWeapons.forEach(id => {
+        const st = bot.ammo[id];
+        if (!st || (st.mag <= 0 && st.reserve <= 0)) return;
+        const rank = botWeaponRank(id);
+        if (rank > bestRank) {
+            bestRank = rank;
+            bestId = id;
+        }
+    });
+    if (bestId && bestId !== bot.activeWeapon) {
+        bot.activeWeapon = bestId;
+        bot.reloadTimer = 0;
+    }
+}
+
+function botWantsPickup(bot, pk) {
+    if (!bot || !pk || !pk.active) return false;
+    if (pk.type === 'weapon') {
+        if (bot.isWaveEnemy) return false;
+        if (pk.isAureate) return LobbyConfig.mode === 'aureate_gun' && !bot.ownedWeapons.includes('aureate');
+        return !bot.ownedWeapons.includes(pk.weaponId) || botWeaponRank(pk.weaponId) > botWeaponRank(bot.activeWeapon);
+    }
+    if (pk.type === 'armor') return bot.armor < 80 && !LobbyConfig.licenseToKill;
+    if (pk.type === 'mines') return bot.mines < 2;
+    if (pk.type === 'ammo') {
+        const st = bot.ammo[bot.activeWeapon];
+        const wDef = WEAPONS[bot.activeWeapon];
+        return !!(st && wDef && (st.mag + st.reserve) < wDef.magSize * 2);
+    }
+    return false;
+}
+
+function findBotPickupGoal(bot) {
+    if (!bot || bot.isWaveEnemy) return null;
+    let best = null;
+    let bestScore = -Infinity;
+    pickups.forEach(pk => {
+        if (!botWantsPickup(bot, pk)) return;
+        const dist = Math.hypot(bot.pos.x - pk.pos.x, bot.pos.z - pk.pos.z);
+        let score = 24 - dist;
+        if (pk.type === 'weapon') score += 8 + botWeaponRank(pk.weaponId);
+        if (pk.isAureate) score += 20;
+        if (pk.type === 'armor' && bot.armor < 40) score += 6;
+        if (score > bestScore) {
+            bestScore = score;
+            best = pk;
+        }
+    });
+    return best;
+}
+
 function updateBots(dt) {
     Match.entities.forEach(bot => {
         if (!bot.isBot) return;
@@ -10,12 +71,16 @@ function updateBots(dt) {
             if (bot.reloadTimer <= 0) finishEntityReload(bot);
         }
 
+        if (bot.slapCooldown > 0) bot.slapCooldown -= dt;
         if (bot.dead) {
             if (bot.isWaveEnemy) return;
+            if ((bot.lives || 0) <= 0) return;
             bot.respawnTimer -= dt;
             if (bot.respawnTimer <= 0) respawnEntity(bot);
             return;
         }
+
+        if (!bot.isWaveEnemy) selectBestBotWeapon(bot);
 
         // Pick nearest live enemy
         let target = null;
@@ -27,11 +92,24 @@ function updateBots(dt) {
             if (d < bestDist) { bestDist = d; target = other; }
         });
 
-        // Move toward Aureate Gun or Target
+        // Move toward Aureate Gun, a useful pickup, or Target
         let goalPos = target ? target.pos.clone() : new THREE.Vector3(0, 0, 0);
+        let seekingPickup = false;
+        const pickup = findBotPickupGoal(bot);
         if (LobbyConfig.mode === 'aureate_gun' && !Match.aureateCarrierId) {
             const ap = pickups.find(p => p.isAureate && p.active);
-            if (ap) goalPos = ap.pos.clone();
+            if (ap) {
+                goalPos = ap.pos.clone();
+                seekingPickup = true;
+            }
+        } else if (pickup) {
+            const pickupDist = Math.hypot(bot.pos.x - pickup.pos.x, bot.pos.z - pickup.pos.z);
+            const enemyClose = target && bestDist < 5.5 && bestDist < pickupDist;
+            const wantsNow = !target || pickupDist < 12 || bot.health < 55 || bot.armor < 35 || pickup.isAureate;
+            if (!enemyClose && wantsNow) {
+                goalPos = pickup.pos.clone();
+                seekingPickup = true;
+            }
         }
 
         const toGoal = new THREE.Vector3().subVectors(goalPos, bot.pos);
@@ -55,13 +133,17 @@ function updateBots(dt) {
         const right = new THREE.Vector3(Math.cos(bot.yaw), 0, -Math.sin(bot.yaw));
         const move = new THREE.Vector3();
 
-        if (horizDist > 6.5) move.add(fwd);
-        else if (horizDist < 3.5) move.sub(fwd);
-        move.addScaledVector(right, bot.aiStrafeDir * 0.65);
+        if (seekingPickup) {
+            if (horizDist > 0.7) move.add(fwd);
+        } else {
+            if (horizDist > 6.5) move.add(fwd);
+            else if (horizDist < 3.5) move.sub(fwd);
+            move.addScaledVector(right, bot.aiStrafeDir * 0.65);
+        }
 
         if (move.lengthSq() > 0.01) {
             move.normalize();
-            const botSpeed = LobbyConfig.botSkill === 0 ? 3.8 : (LobbyConfig.botSkill === 1 ? 4.8 : 5.7);
+            const botSpeed = LobbyConfig.botSkill === 0 ? 3.2 : (LobbyConfig.botSkill === 1 ? 3.9 : 4.5);
             bot.pos.addScaledVector(move, botSpeed * dt);
             bot.walkCycle += 9.5 * dt;
         }

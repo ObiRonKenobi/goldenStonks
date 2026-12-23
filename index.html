@@ -79,7 +79,7 @@
                 <div id="hud-score-strip" class="flex flex-wrap gap-1.5 text-xs sm:text-sm n64-font"></div>
 
                 <!-- Live Combat Kill Feed -->
-                <div id="hud-killfeed" class="flex flex-col gap-0.5 mt-1"></div>
+                <div id="hud-killfeed" class="hidden flex-col gap-0.5 mt-1"></div>
             </div>
 
             <!-- Top Right: Iconic Translucent Green N64 Motion Radar -->
@@ -114,11 +114,13 @@
 
             <!-- Free-Aim Crosshair + Hitmarker -->
             <div id="hud-crosshair" class="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-8 h-8 pointer-events-none">
-                <div class="absolute left-1/2 top-0 -translate-x-1/2 w-[2px] h-2.5 bg-white/90 shadow-[0_0_2px_#000]"></div>
-                <div class="absolute left-1/2 bottom-0 -translate-x-1/2 w-[2px] h-2.5 bg-white/90 shadow-[0_0_2px_#000]"></div>
-                <div class="absolute top-1/2 left-0 -translate-y-1/2 h-[2px] w-2.5 bg-white/90 shadow-[0_0_2px_#000]"></div>
-                <div class="absolute top-1/2 right-0 -translate-y-1/2 h-[2px] w-2.5 bg-white/90 shadow-[0_0_2px_#000]"></div>
-                <div id="cross-dot" class="hidden absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-1.5 h-1.5 rounded-full bg-red-400"></div>
+                <div id="crosshair-reticle" class="hidden absolute inset-0">
+                    <div class="absolute left-1/2 top-0 -translate-x-1/2 w-[2px] h-2.5 bg-white/90 shadow-[0_0_2px_#000]"></div>
+                    <div class="absolute left-1/2 bottom-0 -translate-x-1/2 w-[2px] h-2.5 bg-white/90 shadow-[0_0_2px_#000]"></div>
+                    <div class="absolute top-1/2 left-0 -translate-y-1/2 h-[2px] w-2.5 bg-white/90 shadow-[0_0_2px_#000]"></div>
+                    <div class="absolute top-1/2 right-0 -translate-y-1/2 h-[2px] w-2.5 bg-white/90 shadow-[0_0_2px_#000]"></div>
+                    <div id="cross-dot" class="hidden absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-1.5 h-1.5 rounded-full bg-red-400"></div>
+                </div>
                 <!-- Hitmarker X -->
                 <div id="hit-marker" class="opacity-0 transition-opacity duration-75 absolute inset-1 border-2 border-amber-400 rotate-45"></div>
             </div>
@@ -136,7 +138,7 @@
             </div>
 
             <!-- Bottom-Left Stance / Movement Mode Readout -->
-            <div id="hud-stance-wrap" class="absolute left-24 sm:left-32 bottom-4 flex flex-col gap-1">
+            <div id="hud-stance-wrap" class="hidden absolute left-24 sm:left-32 bottom-4 flex-col gap-1">
                 <div id="hud-stance-pill" class="n64-font text-sm sm:text-lg px-2.5 py-0.5 rounded bg-black/70 border border-amber-500/40 text-amber-200 tracking-wider">
                     STANCE: STAND
                 </div>
@@ -242,6 +244,10 @@
                                 <div class="font-bold text-xs">MAN WITH AUREATE GUN</div>
                                 <div class="text-[10px] opacity-80">1-Shot Gold Pistol on Catwalk</div>
                             </button>
+                            <button data-mode="live_twice" class="mode-btn spy-btn p-2 rounded text-left">
+                                <div class="font-bold text-xs">YOU ONLY LIVE TWICE</div>
+                                <div class="text-[10px] opacity-80">2 Lives, Last Agent Standing</div>
+                            </button>
                             <button data-mode="surprise" class="mode-btn spy-btn p-2 rounded text-left">
                                 <div class="font-bold text-xs">SURPRISE</div>
                                 <div class="text-[10px] opacity-80">Random mode each launch</div>
@@ -266,6 +272,7 @@
                                 <button id="toggle-limit" class="spy-btn px-2 py-1 rounded text-[11px] font-bold">LIMIT: 10</button>
                                 <button id="toggle-ltk" class="spy-btn px-2 py-1 rounded text-[11px] font-bold">1-HIT LTK: OFF</button>
                                 <button id="toggle-radar" class="spy-btn selected px-2 py-1 rounded text-[11px] font-bold">RADAR: ON</button>
+                                <button id="toggle-autoaim" class="spy-btn selected px-2 py-1 rounded text-[11px] font-bold">AUTO-AIM: ON</button>
                             </div>
                         </div>
                     </div>
@@ -298,7 +305,7 @@
                     </div>
 
                     <div class="mt-2 pt-2 border-t border-slate-700/70 text-[11px] text-stone-300 leading-snug">
-                        <b>CONTROLS:</b> <b>WASD</b> Move &bull; <b>CAPS</b> Toggle Sprint &bull; <b>SHIFT</b> Toggle Crouch &bull; <b>SPACE</b> Jump &bull; <b>Mouse</b> Aim &bull; <b>L-Click</b> Fire &bull; <b>R-Click</b> Free-Aim &bull; <b>1-5</b> Weapons &bull; <b>G</b> Mine &bull; <b>F</b> Doors &bull; <b>R</b> Reload
+                        <b>CONTROLS:</b> <b>WASD</b> Move &bull; <b>SHIFT</b> Toggle Crouch &bull; <b>SPACE</b> Jump &bull; <b>Mouse</b> Aim &bull; <b>L-Click</b> Fire &bull; <b>R-Click</b> Free-Aim &bull; <b>V</b> Slap &bull; <b>1-5</b> Weapons &bull; <b>G</b> Mine &bull; <b>F</b> Doors &bull; <b>R</b> Reload
                     </div>
                 </div>
             </div>
@@ -331,6 +338,12 @@
                 </div>
 
                 <div id="watch-scoreboard-rows" class="space-y-1.5 my-3 text-xs sm:text-sm"></div>
+
+                <div id="watch-options" class="flex flex-wrap gap-2 mt-3">
+                    <button id="watch-radar" class="spy-btn px-3 py-1 rounded text-[11px] font-bold">RADAR: ON</button>
+                    <button id="watch-autoaim" class="spy-btn px-3 py-1 rounded text-[11px] font-bold">AUTO-AIM: ON</button>
+                    <button id="watch-sens" class="spy-btn px-3 py-1 rounded text-[11px] font-bold">LOOK: 1.0</button>
+                </div>
 
                 <div class="flex flex-wrap justify-between gap-2 mt-4">
                     <button id="btn-watch-resume" class="spy-btn flex-1 py-2 rounded font-bold text-sm">

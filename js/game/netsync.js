@@ -7,7 +7,7 @@ const NetSync = {
     snapAccum: 0,
     snapshots: [],
     guestInputs: {},
-    pendingEdges: { jump: false, reload: false, mine: false, door: false, weapon: 0, respawn: false },
+    pendingEdges: { jump: false, reload: false, mine: false, door: false, slap: false, weapon: 0, respawn: false },
     bound: false
 };
 
@@ -112,12 +112,16 @@ function collectLocalInputFrame() {
         door: edges.door,
         weapon: edges.weapon,
         respawn: edges.respawn,
-        freeAim: !!LocalInput.freeAim
+        slap: edges.slap,
+        freeAim: !!LocalInput.freeAim,
+        aimYaw: getLocalAimAngles().yaw,
+        aimPitch: getLocalAimAngles().pitch
     };
     edges.jump = false;
     edges.reload = false;
     edges.mine = false;
     edges.door = false;
+    edges.slap = false;
     edges.weapon = 0;
     edges.respawn = false;
     return frame;
@@ -132,6 +136,7 @@ function updateRemoteHumans(dt) {
     Match.entities.forEach(ent => {
         if (!ent.isRemote) return;
         if (ent.fireCooldown > 0) ent.fireCooldown -= dt;
+        if (ent.slapCooldown > 0) ent.slapCooldown -= dt;
         if (ent.reloadTimer > 0) {
             ent.reloadTimer -= dt;
             if (ent.reloadTimer <= 0) finishEntityReload(ent);
@@ -139,7 +144,7 @@ function updateRemoteHumans(dt) {
         if (ent.dead) {
             ent.respawnTimer -= dt;
             const deadInput = NetSync.guestInputs[ent.slotIndex];
-            if ((deadInput && deadInput.respawn) || ent.respawnTimer <= 0) {
+            if ((ent.lives || 0) > 0 && ((deadInput && deadInput.respawn) || ent.respawnTimer <= 0)) {
                 if (deadInput) deadInput.respawn = false;
                 respawnEntity(ent);
             } else {
@@ -157,7 +162,7 @@ function updateRemoteHumans(dt) {
         ent.isSprinting = !!input.sprint;
         ent.isCrouching = !!input.crouch;
         if (input.jump && ent.grounded) {
-            ent.velY = 6.9;
+            ent.velY = 5.15;
             ent.grounded = false;
             ent.isCrouching = false;
             input.jump = false;
@@ -179,9 +184,17 @@ function updateRemoteHumans(dt) {
             tryToggleNearestDoor(ent);
             input.door = false;
         }
+        if (input.slap) {
+            trySlapAttack(ent);
+            input.slap = false;
+        }
+        ent.freeAiming = !!input.freeAim;
+        if (!input.freeAim) applyAutoAim(ent, dt);
         applyCombatantMotion(ent, input, dt);
         if (input.fire) {
-            const aimDir = new THREE.Vector3(0, 0, -1).applyEuler(new THREE.Euler(ent.pitch, ent.yaw, 0, 'YXZ')).normalize();
+            const aimYaw = input.freeAim && input.aimYaw != null ? input.aimYaw : ent.yaw;
+            const aimPitch = input.freeAim && input.aimPitch != null ? input.aimPitch : ent.pitch;
+            const aimDir = new THREE.Vector3(0, 0, -1).applyEuler(new THREE.Euler(aimPitch, aimYaw, 0, 'YXZ')).normalize();
             fireCombatantWeapon(ent, aimDir);
         }
         poseCombatantMesh(ent, dt);
@@ -231,6 +244,7 @@ function buildSnapshot() {
             health: e.health, armor: e.armor,
             dead: e.dead, crouch: e.isCrouching,
             respawnTimer: e.respawnTimer,
+            lives: e.lives,
             weapon: e.activeWeapon,
             mag: e.ammo[e.activeWeapon] ? e.ammo[e.activeWeapon].mag : 0,
             reserve: e.ammo[e.activeWeapon] ? e.ammo[e.activeWeapon].reserve : 0,
@@ -274,6 +288,7 @@ function applyGuestSnapshotWorld(snap) {
         ent.armor = se.armor;
         ent.dead = se.dead;
         if (se.respawnTimer != null) ent.respawnTimer = se.respawnTimer;
+        if (se.lives != null) ent.lives = se.lives;
         ent.kills = se.kills;
         ent.deaths = se.deaths;
         ent.headshots = se.headshots;
@@ -358,6 +373,7 @@ function reconcileLocalFromSnapshot(ent, se) {
         ent.dead = true;
         ent.health = 0;
         if (se.respawnTimer != null) ent.respawnTimer = se.respawnTimer;
+        if (se.lives != null) ent.lives = se.lives;
         document.getElementById('respawn-killer').textContent = 'WAITING TO RESPAWN';
         showRespawnBanner(ent);
         releasePointerLock();

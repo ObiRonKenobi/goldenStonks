@@ -63,7 +63,7 @@ function fireCombatantWeapon(shooter, aimDir) {
     // Accuracy tightens when crouched or Free-Aiming
     let spread = wDef.spread;
     if (shooter.isCrouching) spread *= 0.62;
-    if (shooter.isLocal && LocalInput.freeAim) spread *= 0.55;
+    if ((shooter.isLocal && LocalInput.freeAim) || shooter.freeAiming) spread *= 0.55;
     if (shooter.isBot) spread *= (LobbyConfig.botSkill === 0 ? 3.2 : (LobbyConfig.botSkill === 1 ? 1.9 : 1.1));
 
     const origin = new THREE.Vector3(shooter.pos.x, shooter.pos.y + shooter.eyeHeight, shooter.pos.z);
@@ -251,11 +251,39 @@ function applyBulletDamage(attacker, victim, wDef, zone = 'BODY') {
     }
 }
 
+function trySlapAttack(attacker) {
+    if (!attacker || attacker.dead || attacker.slapCooldown > 0) return;
+    attacker.slapCooldown = 0.55;
+    if (attacker.isLocal) SoundFX.playSlap();
+
+    const origin = new THREE.Vector3(attacker.pos.x, attacker.pos.y + attacker.eyeHeight, attacker.pos.z);
+    const look = new THREE.Vector3(0, 0, -1).applyEuler(new THREE.Euler(attacker.pitch, attacker.yaw, 0, 'YXZ'));
+    let best = null;
+    let bestDist = 1.9;
+    Match.entities.forEach(other => {
+        if (other.id === attacker.id || other.dead) return;
+        if (other.team === attacker.team) return;
+        const dist = attacker.pos.distanceTo(other.pos);
+        if (dist > bestDist) return;
+        const to = new THREE.Vector3(other.pos.x - attacker.pos.x, 0, other.pos.z - attacker.pos.z).normalize();
+        if (look.dot(to) < 0.35) return;
+        bestDist = dist;
+        best = other;
+    });
+    if (!best) return;
+    if (attacker.isLocal) {
+        flashHitMarker('BODY');
+        SoundFX.playHit('BODY');
+    }
+    applyBulletDamage(attacker, best, { damage: 34, oneShot: false, short: 'SLAP' }, 'BODY');
+}
+
 function handleElimination(killer, victim, weaponLabel, isHeadshot) {
     if (victim.dead) return;
     victim.dead = true;
     victim.deaths++;
-    victim.respawnTimer = respawnDelayFor(victim);
+    if (typeof victim.lives === 'number') victim.lives = Math.max(0, victim.lives - 1);
+    victim.respawnTimer = (victim.lives <= 0) ? 999 : respawnDelayFor(victim);
 
     if (victim.mesh) {
         victim.mesh.rotation.x = -Math.PI * 0.48;

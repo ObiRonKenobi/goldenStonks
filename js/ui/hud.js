@@ -18,7 +18,9 @@ function updateHUD() {
     }).join('  ');
     document.getElementById('hud-weapon-bar').textContent = slotStr;
 
-    document.getElementById('arc-health').setAttribute('stroke-dashoffset', Math.max(0, 100 - p.health));
+    const maxHealth = p.maxHealth || 120;
+    const healthPct = Math.max(0, Math.min(100, (p.health / maxHealth) * 100));
+    document.getElementById('arc-health').setAttribute('stroke-dashoffset', 100 - healthPct);
     document.getElementById('arc-armor').setAttribute('stroke-dashoffset', Math.max(0, 100 - p.armor));
 
     // Score Strip
@@ -33,6 +35,11 @@ function updateHUD() {
             <span class="px-2 py-0.5 rounded bg-emerald-950/80 border border-emerald-500/60 text-emerald-300">WAVE ${Math.max(1, Match.wave - 1)}</span>
             <span class="px-2 py-0.5 rounded bg-amber-950/80 border border-amber-500/60 text-amber-300">SQUAD KILLS: ${Match.teamScores.GOLD}</span>
         `;
+    } else if (LobbyConfig.mode === 'live_twice') {
+        const sorted = [...Match.entities].filter(e => !e.isWaveEnemy).sort((a, b) => b.lives - a.lives);
+        strip.innerHTML = sorted.slice(0, 4).map(e => `
+            <span class="px-1.5 py-0.5 rounded bg-black/65 border ${e.isLocal ? 'border-emerald-400 text-emerald-300' : 'border-slate-600 text-stone-300'}">${e.shortName.split(' ')[0]}: ${e.lives} ${e.lives === 1 ? 'LIFE' : 'LIVES'}</span>
+        `).join('');
     } else {
         const sorted = [...Match.entities].sort((a, b) => b.kills - a.kills);
         strip.innerHTML = sorted.slice(0, 4).map(e => `
@@ -67,9 +74,11 @@ function drawRadar() {
     const p = Match.localPlayer;
     const cosY = Math.cos(p.yaw);
     const sinY = Math.sin(p.yaw);
+    let nearestEnemy = 999;
 
     Match.entities.forEach(ent => {
         if (ent.isLocal || ent.dead) return;
+        if (ent.team !== p.team) nearestEnemy = Math.min(nearestEnemy, Math.hypot(ent.pos.x - p.pos.x, ent.pos.z - p.pos.z));
         const dx = ent.pos.x - p.pos.x;
         const dz = ent.pos.z - p.pos.z;
         // Rotate into player's forward-up radar space
@@ -100,6 +109,14 @@ function drawRadar() {
     ctx.lineTo(r + 4, r + 4);
     ctx.closePath();
     ctx.fill();
+
+    if (nearestEnemy < 11) {
+        const now = Match.elapsed;
+        if (!Match.radarPingAt || now - Match.radarPingAt > 0.72) {
+            Match.radarPingAt = now;
+            if (SoundFX.playRadarPing) SoundFX.playRadarPing(nearestEnemy);
+        }
+    }
 }
 
 const worldTagEls = {};
@@ -213,6 +230,10 @@ function checkMatchVictory() {
         else if (Match.teamScores.RED >= limit) winnerText = 'RED SYNDICATE VICTORY';
     } else if (LobbyConfig.mode === 'coop_survival') {
         if (Match.teamScores.GOLD >= limit * 2) winnerText = 'SYNDICATE GARRISON NEUTRALIZED';
+    } else if (LobbyConfig.mode === 'live_twice') {
+        const remaining = Match.entities.filter(e => !e.isWaveEnemy && (e.lives || 0) > 0);
+        if (remaining.length === 1) winnerText = `${remaining[0].shortName} WINS THE ARENA`;
+        else if (remaining.length === 0) winnerText = 'NO SURVIVORS';
     } else {
         const leader = Match.entities.find(e => e.kills >= limit);
         if (leader) winnerText = `${leader.shortName} WINS THE ARENA`;
@@ -278,7 +299,17 @@ function toggleWatchMenu() {
     }
 }
 
+function fillWatchOptions() {
+    const radarBtn = document.getElementById('watch-radar');
+    const aimBtn = document.getElementById('watch-autoaim');
+    const sensBtn = document.getElementById('watch-sens');
+    if (radarBtn) radarBtn.textContent = `RADAR: ${LobbyConfig.radarEnabled ? 'ON' : 'OFF'}`;
+    if (aimBtn) aimBtn.textContent = `AUTO-AIM: ${LobbyConfig.autoAimEnabled ? 'ON' : 'OFF'}`;
+    if (sensBtn) sensBtn.textContent = `LOOK: ${Number(LobbyConfig.lookSens || 1).toFixed(1)}`;
+}
+
 function fillWatchScoreboard() {
+    fillWatchOptions();
     document.getElementById('watch-room-code').textContent = `ROOM: ${NetworkAdapter.roomCode}`;
     const mins = String(Math.floor(Match.elapsed / 60)).padStart(2, '0');
     const secs = String(Math.floor(Match.elapsed % 60)).padStart(2, '0');

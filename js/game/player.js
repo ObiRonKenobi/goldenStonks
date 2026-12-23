@@ -84,6 +84,7 @@ function releasePointerLock() {
     LocalInput.usingVirtualLock = false;
     LocalInput.mouseDown = false;
     LocalInput.freeAim = false;
+    setFreeAimCrosshair(false);
     LocalInput.edgeTurn = 0;
     document.getElementById('edge-turn-left').classList.add('hidden');
     document.getElementById('edge-turn-right').classList.add('hidden');
@@ -101,6 +102,7 @@ function setupInputListeners() {
         if (!locked) {
             LocalInput.mouseDown = false;
             LocalInput.freeAim = false;
+            setFreeAimCrosshair(false);
         }
         updatePointerLockUI();
     });
@@ -131,7 +133,7 @@ function setupInputListeners() {
             fireLocalPlayer();
         } else if (e.button === 2) {
             LocalInput.freeAim = true;
-            document.getElementById('cross-dot').classList.remove('hidden');
+            setFreeAimCrosshair(true);
         }
     });
 
@@ -144,7 +146,7 @@ function setupInputListeners() {
             const ch = document.getElementById('hud-crosshair');
             ch.style.left = '50%';
             ch.style.top = '50%';
-            document.getElementById('cross-dot').classList.add('hidden');
+            setFreeAimCrosshair(false);
         }
     });
 
@@ -155,7 +157,7 @@ function setupInputListeners() {
         const p = Match.localPlayer;
         if (!p || p.dead) return;
 
-        const sens = LocalInput.freeAim ? 0.0018 : 0.0024;
+        const sens = (LocalInput.freeAim ? 0.0018 : 0.0024) * (LobbyConfig.lookSens || 1);
         if (LocalInput.freeAim) {
             LocalInput.crossX = Math.max(-140, Math.min(140, LocalInput.crossX + e.movementX * 0.75));
             LocalInput.crossY = Math.max(-105, Math.min(105, LocalInput.crossY + e.movementY * 0.75));
@@ -216,23 +218,16 @@ function setupInputListeners() {
         LocalInput.keys[e.code] = true;
         if (e.repeat) return;
 
-        // CapsLock: Toggle Sprint
-        if (e.code === 'CapsLock') {
-            p.isSprinting = !p.isSprinting;
-            if (p.isSprinting) p.isCrouching = false;
-            updateStanceHUD(p);
-        }
-
         // Shift: Toggle Crouch
         if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') {
             p.isCrouching = !p.isCrouching;
-            if (p.isCrouching) p.isSprinting = false;
+            p.isSprinting = false;
             updateStanceHUD(p);
         }
 
         // Space: Jump
         if (e.code === 'Space' && p.grounded && !p.dead) {
-            p.velY = 6.9;
+            p.velY = 5.15;
             p.grounded = false;
             p.isCrouching = false;
             updateStanceHUD(p);
@@ -252,6 +247,10 @@ function setupInputListeners() {
             if (isHostedMatch() && !isHost()) noteLocalEdge('door');
             else tryToggleNearestDoor(p);
         }
+        if (e.code === 'KeyV') {
+            if (isHostedMatch() && !isHost()) noteLocalEdge('slap');
+            else trySlapAttack(p);
+        }
         if (e.code === 'Digit1') switchLocalWeapon(1);
         if (e.code === 'Digit2') switchLocalWeapon(2);
         if (e.code === 'Digit3') switchLocalWeapon(3);
@@ -261,13 +260,6 @@ function setupInputListeners() {
 
     window.addEventListener('keyup', (e) => {
         LocalInput.keys[e.code] = false;
-        // macOS fires CapsLock keyup when turning LED off
-        if (e.code === 'CapsLock' && Match.state === 'PLAYING' && Match.localPlayer) {
-            const p = Match.localPlayer;
-            p.isSprinting = !p.isSprinting;
-            if (p.isSprinting) p.isCrouching = false;
-            updateStanceHUD(p);
-        }
     });
 
     // Touch controls for mobile/tablet
@@ -301,18 +293,104 @@ function showRespawnBanner(ent) {
 
 function updateRespawnCountdown(ent) {
     const el = document.getElementById('respawn-countdown');
+    const btn = document.getElementById('btn-respawn');
     if (!el || !ent) return;
+    if ((ent.lives || 0) <= 0) {
+        el.textContent = 'OUT OF LIVES';
+        if (btn) btn.classList.add('hidden');
+        return;
+    }
+    if (btn) btn.classList.remove('hidden');
     el.textContent = `AUTO RESPAWN IN ${Math.max(0, Math.ceil(ent.respawnTimer))}...`;
 }
 
 function requestLocalRespawn() {
     const p = Match.localPlayer;
     if (!p || !p.dead || Match.state !== 'PLAYING') return;
+    if ((p.lives || 0) <= 0) return;
     if (isHostedMatch() && !isHost()) {
         noteLocalEdge('respawn');
         return;
     }
     respawnEntity(p);
+}
+
+function setFreeAimCrosshair(on) {
+    const reticle = document.getElementById('crosshair-reticle');
+    const dot = document.getElementById('cross-dot');
+    if (reticle) reticle.classList.toggle('hidden', !on);
+    if (dot) dot.classList.toggle('hidden', !on);
+}
+
+function angleDelta(from, to) {
+    let d = to - from;
+    while (d > Math.PI) d -= Math.PI * 2;
+    while (d < -Math.PI) d += Math.PI * 2;
+    return d;
+}
+
+function hasCombatLos(origin, aimPt, dist) {
+    const dir = aimPt.clone().sub(origin);
+    if (dir.lengthSq() < 0.0001) return true;
+    dir.normalize();
+    const losRay = new THREE.Raycaster(origin, dir, 0.15, Math.max(0.2, dist - 0.25));
+    return !losRay.intersectObjects(arenaGroup.children, true).some(h => h.object.userData.blocksShots !== false);
+}
+
+function findAutoAimTarget(ent) {
+    if (!LobbyConfig.autoAimEnabled || !ent) return null;
+    const origin = new THREE.Vector3(ent.pos.x, ent.pos.y + ent.eyeHeight, ent.pos.z);
+    const look = new THREE.Vector3(0, 0, -1).applyEuler(new THREE.Euler(ent.pitch, ent.yaw, 0, 'YXZ'));
+    let best = null;
+    let bestScore = -1;
+    Match.entities.forEach(other => {
+        if (other.id === ent.id || other.dead) return;
+        if (other.team === ent.team) return;
+        const aimPt = new THREE.Vector3(other.pos.x, other.pos.y + (other.isCrouching ? 0.95 : 1.38), other.pos.z);
+        const to = aimPt.clone().sub(origin);
+        const dist = to.length();
+        if (dist < 0.45 || dist > 42) return;
+        to.normalize();
+        const align = look.dot(to);
+        if (align < 0.84) return;
+        if (!hasCombatLos(origin, aimPt, dist)) return;
+        const score = align - dist * 0.0025;
+        if (score > bestScore) {
+            bestScore = score;
+            best = { other, aimPt, dist };
+        }
+    });
+    return best;
+}
+
+function applyAutoAim(ent, dt) {
+    const target = findAutoAimTarget(ent);
+    if (!target) return;
+    const dx = target.aimPt.x - ent.pos.x;
+    const dy = target.aimPt.y - (ent.pos.y + ent.eyeHeight);
+    const dz = target.aimPt.z - ent.pos.z;
+    const desiredYaw = Math.atan2(-dx, -dz);
+    const desiredPitch = Math.atan2(dy, Math.hypot(dx, dz));
+    const pull = Math.min(1, dt * 7.2);
+    ent.yaw += angleDelta(ent.yaw, desiredYaw) * pull;
+    ent.pitch += (desiredPitch - ent.pitch) * pull;
+    ent.pitch = Math.max(-1.25, Math.min(1.25, ent.pitch));
+}
+
+function getLocalAimAngles() {
+    const p = Match.localPlayer;
+    if (!p) return { yaw: 0, pitch: 0 };
+    if (!LocalInput.freeAim) return { yaw: p.yaw, pitch: p.pitch };
+    const rect = document.getElementById('n64-frame').getBoundingClientRect();
+    const ndcX = (LocalInput.crossX / (rect.width / 2));
+    const ndcY = -(LocalInput.crossY / (rect.height / 2));
+    const rc = new THREE.Raycaster();
+    rc.setFromCamera(new THREE.Vector2(ndcX, ndcY), camera);
+    const dir = rc.ray.direction;
+    return {
+        yaw: Math.atan2(-dir.x, -dir.z),
+        pitch: Math.atan2(dir.y, Math.hypot(dir.x, dir.z))
+    };
 }
 
 function fireLocalPlayer() {
@@ -343,15 +421,21 @@ function applyCombatantMotion(ent, input, dt) {
     if (input.right) move.add(right);
 
     const moving = move.lengthSq() > 0.001;
-    let speed = 6.6;
-    if (ent.isCrouching) speed = 3.6;
-    else if (ent.isSprinting && moving) speed = 10.4;
+    let speed = 4.85;
+    if (ent.isCrouching) speed = 2.85;
     if (input.freeAim) speed *= 0.45;
 
     if (moving) {
         move.normalize();
         ent.pos.addScaledVector(move, speed * dt);
-        ent.walkCycle += (ent.isSprinting ? 14 : (ent.isCrouching ? 6 : 10)) * dt;
+        ent.walkCycle += (ent.isCrouching ? 6 : 9) * dt;
+        if (ent.isLocal && ent.grounded) {
+            const step = Math.floor(ent.walkCycle / Math.PI);
+            if (step !== ent.lastFootstep) {
+                ent.lastFootstep = step;
+                if (SoundFX.playFootstep) SoundFX.playFootstep(ent.isCrouching);
+            }
+        }
     }
 
     ent.velY -= 19.5 * dt;
@@ -409,6 +493,7 @@ function updateLocalPlayer(dt) {
     if (!p) return;
 
     if (p.fireCooldown > 0) p.fireCooldown -= dt;
+    if (p.slapCooldown > 0) p.slapCooldown -= dt;
     if (p.reloadTimer > 0) {
         p.reloadTimer -= dt;
         if (p.reloadTimer <= 0) finishEntityReload(p);
@@ -417,13 +502,15 @@ function updateLocalPlayer(dt) {
     if (p.dead) {
         p.respawnTimer -= dt;
         updateRespawnCountdown(p);
-        if (p.respawnTimer <= 0 && isAuthoritativeSim()) respawnEntity(p);
+        if (p.respawnTimer <= 0 && (p.lives || 0) > 0 && isAuthoritativeSim()) respawnEntity(p);
         return;
     }
 
     if (LocalInput.usingVirtualLock && LocalInput.edgeTurn !== 0 && LocalInput.pointerCaptured) {
         p.yaw += LocalInput.edgeTurn * 2.1 * dt;
     }
+
+    if (!LocalInput.freeAim) applyAutoAim(p, dt);
 
     // Automatic fire when holding LMB
     if (LocalInput.mouseDown && WEAPONS[p.activeWeapon].auto) {
@@ -442,7 +529,7 @@ function updateLocalPlayer(dt) {
     const targetEye = p.isCrouching ? 1.02 : 1.62;
     p.eyeHeight = THREE.MathUtils.lerp(p.eyeHeight, targetEye, Math.min(1, dt * 12));
 
-    const targetFov = (p.isSprinting && moving) ? 74 : (LocalInput.freeAim ? 58 : 68);
+    const targetFov = LocalInput.freeAim ? 58 : 68;
     if (Math.abs(camera.fov - targetFov) > 0.08) {
         camera.fov = THREE.MathUtils.lerp(camera.fov, targetFov, Math.min(1, dt * 10));
         camera.updateProjectionMatrix();

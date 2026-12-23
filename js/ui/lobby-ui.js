@@ -59,6 +59,12 @@ function syncLobbyControlsFromConfig() {
     document.getElementById('toggle-limit').textContent = `LIMIT: ${LobbyConfig.scoreLimit}`;
     document.getElementById('toggle-ltk').textContent = `1-HIT LTK: ${LobbyConfig.licenseToKill ? 'ON' : 'OFF'}`;
     document.getElementById('toggle-radar').textContent = `RADAR: ${LobbyConfig.radarEnabled ? 'ON' : 'OFF'}`;
+    const autoAimBtn = document.getElementById('toggle-autoaim');
+    if (autoAimBtn) {
+        autoAimBtn.textContent = `AUTO-AIM: ${LobbyConfig.autoAimEnabled ? 'ON' : 'OFF'}`;
+        autoAimBtn.classList.toggle('selected', LobbyConfig.autoAimEnabled);
+    }
+    if (typeof fillWatchOptions === 'function') fillWatchOptions();
 }
 
 function signalErrorText(reason) {
@@ -120,7 +126,8 @@ function launchMatch(fromHosted) {
         squad_versus: '2V2 SQUAD CO-OP VERSUS',
         coop_survival: 'CO-OP SYNDICATE WAVES',
         ffa: 'FREE-FOR-ALL DEATHMATCH',
-        aureate_gun: 'MAN WITH THE AUREATE GUN'
+        aureate_gun: 'MAN WITH THE AUREATE GUN',
+        live_twice: 'YOU ONLY LIVE TWICE'
     };
     const surpriseBits = [];
     if (LobbyConfig.modeChoice === 'surprise') surpriseBits.push('SURPRISE MODE');
@@ -130,7 +137,7 @@ function launchMatch(fromHosted) {
         : modeTitles[LobbyConfig.mode];
     document.getElementById('hud-timer').textContent = LobbyConfig.mode === 'coop_survival'
         ? `TARGET: ${LobbyConfig.scoreLimit * 2}`
-        : `FIRST TO ${LobbyConfig.scoreLimit}`;
+        : (LobbyConfig.mode === 'live_twice' ? '2 LIVES' : `FIRST TO ${LobbyConfig.scoreLimit}`);
 
     document.getElementById('lobby-screen').classList.add('hidden');
     document.getElementById('debrief-screen').classList.add('hidden');
@@ -138,6 +145,7 @@ function launchMatch(fromHosted) {
     document.getElementById('ingame-hud').classList.remove('hidden');
     document.getElementById('respawn-banner').classList.add('hidden');
     document.getElementById('hud-killfeed').innerHTML = '';
+    setFreeAimCrosshair(false);
     clearWorldTags();
 
     Match.state = 'PLAYING';
@@ -294,6 +302,14 @@ function bindUIControls() {
         if (isHost()) NetworkAdapter.broadcastLobby();
     });
 
+    document.getElementById('toggle-autoaim').addEventListener('click', (e) => {
+        if (isHostedMatch() && !isHost()) return;
+        LobbyConfig.autoAimEnabled = !LobbyConfig.autoAimEnabled;
+        e.currentTarget.textContent = `AUTO-AIM: ${LobbyConfig.autoAimEnabled ? 'ON' : 'OFF'}`;
+        e.currentTarget.classList.toggle('selected', LobbyConfig.autoAimEnabled);
+        if (isHost()) NetworkAdapter.broadcastLobby();
+    });
+
     document.getElementById('toggle-bighead').addEventListener('click', (e) => {
         if (isHostedMatch() && !isHost()) return;
         LobbyConfig.bigHeadMode = !LobbyConfig.bigHeadMode;
@@ -328,6 +344,27 @@ function bindUIControls() {
     document.getElementById('btn-back-lobby').addEventListener('click', returnToRoomLobby);
     document.getElementById('btn-watch-resume').addEventListener('click', toggleWatchMenu);
     document.getElementById('btn-watch-lobby').addEventListener('click', returnToRoomLobby);
+
+    document.getElementById('watch-radar').addEventListener('click', () => {
+        if (isHostedMatch() && !isHost()) return;
+        LobbyConfig.radarEnabled = !LobbyConfig.radarEnabled;
+        fillWatchOptions();
+        syncLobbyControlsFromConfig();
+        if (isHost()) NetworkAdapter.broadcastLobby();
+    });
+    document.getElementById('watch-autoaim').addEventListener('click', () => {
+        if (isHostedMatch() && !isHost()) return;
+        LobbyConfig.autoAimEnabled = !LobbyConfig.autoAimEnabled;
+        fillWatchOptions();
+        syncLobbyControlsFromConfig();
+        if (isHost()) NetworkAdapter.broadcastLobby();
+    });
+    document.getElementById('watch-sens').addEventListener('click', () => {
+        const steps = [0.6, 0.8, 1.0, 1.3, 1.6];
+        const idx = steps.indexOf(Number(LobbyConfig.lookSens) || 1);
+        LobbyConfig.lookSens = steps[(idx + 1) % steps.length];
+        fillWatchOptions();
+    });
 
     // Top Bar Controls
     document.getElementById('btn-music').addEventListener('click', (e) => {

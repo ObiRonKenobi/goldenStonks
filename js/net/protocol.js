@@ -20,6 +20,8 @@ function lobbyConfigPayload() {
         scoreLimit: LobbyConfig.scoreLimit,
         licenseToKill: LobbyConfig.licenseToKill,
         radarEnabled: LobbyConfig.radarEnabled,
+        autoAimEnabled: LobbyConfig.autoAimEnabled,
+        lookSens: LobbyConfig.lookSens,
         bigHeadMode: LobbyConfig.bigHeadMode,
         paintballMode: LobbyConfig.paintballMode,
         botSkill: LobbyConfig.botSkill
@@ -35,6 +37,8 @@ function applyLobbyConfigPayload(cfg) {
     LobbyConfig.scoreLimit = cfg.scoreLimit || LobbyConfig.scoreLimit;
     LobbyConfig.licenseToKill = !!cfg.licenseToKill;
     LobbyConfig.radarEnabled = cfg.radarEnabled !== false;
+    LobbyConfig.autoAimEnabled = cfg.autoAimEnabled !== false;
+    LobbyConfig.lookSens = cfg.lookSens == null ? LobbyConfig.lookSens : cfg.lookSens;
     LobbyConfig.bigHeadMode = !!cfg.bigHeadMode;
     LobbyConfig.paintballMode = !!cfg.paintballMode;
     LobbyConfig.botSkill = cfg.botSkill == null ? LobbyConfig.botSkill : cfg.botSkill;

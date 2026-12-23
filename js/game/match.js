@@ -17,6 +17,8 @@ const Match = {
 
 const HUMAN_RESPAWN_SECONDS = 10;
 const BOT_RESPAWN_SECONDS = 2.6;
+const MAX_HEALTH = 120;
+const START_ARMOR = 60;
 
 function respawnDelayFor(ent) {
     if (!ent || ent.isWaveEnemy) return 999;
@@ -29,7 +31,7 @@ function createCombatant(slotCfg, idx) {
     const isLocal = slotCfg.type === 'LOCAL';
     const isRemote = slotCfg.type === 'REMOTE';
     const isBot = !isLocal && !isRemote;
-    const team = (LobbyConfig.mode === 'ffa' || LobbyConfig.mode === 'aureate_gun')
+    const team = isSoloDeathmatch()
         ? `SOLO_${idx}`
         : (LobbyConfig.mode === 'coop_survival' ? 'GOLD' : slotCfg.team);
 
@@ -50,10 +52,15 @@ function createCombatant(slotCfg, idx) {
         grounded: true,
         yaw: 0,
         pitch: 0,
-        health: 100,
-        armor: 50,
+        health: MAX_HEALTH,
+        maxHealth: MAX_HEALTH,
+        armor: START_ARMOR,
         dead: false,
         respawnTimer: 0,
+        lives: LobbyConfig.mode === 'live_twice' ? 2 : 99,
+        lastFootstep: -1,
+        slapCooldown: 0,
+        freeAiming: false,
         flinchTimer: 0,
         walkCycle: 0,
         // Stance & Movement
@@ -134,14 +141,15 @@ function pickBestSpawnPoint(ent) {
 }
 
 function respawnEntity(ent) {
+    if (ent && typeof ent.lives === 'number' && ent.lives <= 0 && ent.dead) return;
     const sp = pickBestSpawnPoint(ent);
     ent.pos.set(sp.x, sp.y, sp.z);
     ent.velY = 0;
     ent.grounded = true;
     ent.yaw = sp.yaw;
     ent.pitch = 0;
-    ent.health = 100;
-    ent.armor = LobbyConfig.licenseToKill ? 0 : 50;
+    ent.health = ent.maxHealth || MAX_HEALTH;
+    ent.armor = LobbyConfig.licenseToKill ? 0 : START_ARMOR;
     ent.dead = false;
     ent.isCrouching = false;
     ent.isSprinting = false;
@@ -174,6 +182,8 @@ function spawnArenaPickups() {
         { type: 'armor',  x:  16, z:  16, y: 0.45, color: 0x2f6df2, label: 'BODY ARMOR' },
         { type: 'weapon', weaponId: 'zmg',    x: -14, z:  14, y: 0.5, color: 0x34d399, label: 'DUAL ZMG-9MM' },
         { type: 'weapon', weaponId: 'magnum', x:  14, z: -14, y: 0.5, color: 0xf59e0b, label: 'COUGAR .44 MAGNUM' },
+        { type: 'weapon', weaponId: 'kf7',    x: -8,  z:  18, y: 0.5, color: 0x94a3b8, label: 'KF-7 SOVIET' },
+        { type: 'weapon', weaponId: 's9',     x:  8,  z: -18, y: 0.5, color: 0xcbd5e1, label: 'S-9 SILENCED' },
         { type: 'mines',  x:   0, z: -18, y: 0.45, color: 0x84cc16, label: 'PROXIMITY MINES' },
         { type: 'ammo',   x:   0, z:  18, y: 0.45, color: 0x94a3b8, label: 'AMMO CRATE' }
     ];

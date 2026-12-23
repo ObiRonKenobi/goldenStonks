@@ -11,8 +11,9 @@ function makeCanvasTex(key, size, drawFn, repeatX = 1, repeatY = 1) {
     const g = c.getContext('2d');
     drawFn(g, size);
     const tex = new THREE.CanvasTexture(c);
-    tex.magFilter = THREE.LinearFilter;
-    tex.minFilter = THREE.LinearMipMapLinearFilter;
+    tex.magFilter = THREE.NearestFilter;
+    tex.minFilter = THREE.NearestFilter;
+    tex.generateMipmaps = false;
     if (repeatX > 1 || repeatY > 1) {
         tex.wrapS = THREE.RepeatWrapping;
         tex.wrapT = THREE.RepeatWrapping;

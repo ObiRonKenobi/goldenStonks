@@ -31,15 +31,15 @@ function initThree() {
     const wrap = document.getElementById('gl-canvas-wrap');
     scene = new THREE.Scene();
     scene.background = new THREE.Color(0x141921);
-    scene.fog = new THREE.FogExp2(0x141921, 0.022);
+    scene.fog = new THREE.FogExp2(0x141921, 0.034);
 
     camera = new THREE.PerspectiveCamera(68, 4 / 3, 0.08, 120);
     camera.rotation.order = 'YXZ';
     scene.add(camera);
 
     renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
-    renderer.setPixelRatio(0.6); // Authentic retro N64 pixelation
-    renderer.setSize(wrap.clientWidth || 800, wrap.clientHeight || 600, false);
+    renderer.setPixelRatio(1);
+    renderer.setSize(480, 360, false);
     wrap.innerHTML = '';
     wrap.appendChild(renderer.domElement);
 
@@ -67,7 +67,7 @@ function initThree() {
         const h = wrap.clientHeight || 600;
         camera.aspect = w / h;
         camera.updateProjectionMatrix();
-        renderer.setSize(w, h, false);
+        renderer.setSize(480, 360, false);
     });
 }
 
@@ -148,13 +148,13 @@ function buildBunkerComplexArena() {
 
     const northRamp = new THREE.Mesh(new THREE.BoxGeometry(4.0, 0.3, rampLen), grateMat);
     northRamp.position.set(0, CATWALK_Y / 2 - 0.15, -9.5);
-    northRamp.rotation.x = rampAngle;
+    northRamp.rotation.x = -rampAngle;
     northRamp.userData = { isWorld: true };
     arenaGroup.add(northRamp);
 
     const southRamp = new THREE.Mesh(new THREE.BoxGeometry(4.0, 0.3, rampLen), grateMat);
     southRamp.position.set(0, CATWALK_Y / 2 - 0.15, 9.5);
-    southRamp.rotation.x = -rampAngle;
+    southRamp.rotation.x = rampAngle;
     southRamp.userData = { isWorld: true };
     arenaGroup.add(southRamp);
 
