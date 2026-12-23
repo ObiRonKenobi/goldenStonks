@@ -14,8 +14,9 @@ const WEAPONS = {
     },
     zmg: {
         id: 'zmg', slot: 3, name: 'DUAL ZMG-9MM', short: 'DUAL ZMG',
-        damage: 14, fireRate: 0.075, magSize: 64, startReserve: 192, maxReserve: 256,
-        reloadTime: 1.65, spread: 0.036, auto: true, sound: 'smg', range: 52
+        damage: 9, fireRate: 0.13, magSize: 64, startReserve: 192, maxReserve: 256,
+        reloadTime: 1.65, spread: 0.034, auto: true, sound: 'smg', range: 48,
+        dual: true, ammoPerShot: 2
     },
     magnum: {
         id: 'magnum', slot: 4, name: 'COUGAR .44 MAGNUM', short: 'MAGNUM',

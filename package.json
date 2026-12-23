@@ -1,0 +1,11 @@
+{
+  "name": "goldenstonks",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "signal": "node tools/signal-stub.mjs"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  }
+}

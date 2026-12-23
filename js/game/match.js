@@ -11,12 +11,24 @@ const Match = {
     aureateCarrierId: null,
     toastTimer: 0,
     recoilPitch: 0,
-    muzzleTimer: 0
+    muzzleTimer: 0,
+    watchOpen: false
 };
+
+const HUMAN_RESPAWN_SECONDS = 10;
+const BOT_RESPAWN_SECONDS = 2.6;
+
+function respawnDelayFor(ent) {
+    if (!ent || ent.isWaveEnemy) return 999;
+    if (ent.isBot) return BOT_RESPAWN_SECONDS;
+    return HUMAN_RESPAWN_SECONDS;
+}
 
 function createCombatant(slotCfg, idx) {
     const charDef = CHARACTERS[slotCfg.charIdx];
     const isLocal = slotCfg.type === 'LOCAL';
+    const isRemote = slotCfg.type === 'REMOTE';
+    const isBot = !isLocal && !isRemote;
     const team = (LobbyConfig.mode === 'ffa' || LobbyConfig.mode === 'aureate_gun')
         ? `SOLO_${idx}`
         : (LobbyConfig.mode === 'coop_survival' ? 'GOLD' : slotCfg.team);
@@ -27,7 +39,10 @@ function createCombatant(slotCfg, idx) {
         shortName: charDef.name,
         charDef,
         isLocal,
-        isBot: !isLocal,
+        isRemote,
+        isBot,
+        peerId: slotCfg.peerId || null,
+        slotIndex: idx,
         isWaveEnemy: false,
         team,
         pos: new THREE.Vector3(0, 0, 0),

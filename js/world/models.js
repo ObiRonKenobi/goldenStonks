@@ -3,6 +3,30 @@
 // ============================================================================
 let fpWeaponParts = {};
 
+function makeSmgViewmodel(metalDark, metalLight, gloveMat) {
+    const gun = new THREE.Group();
+    const body = new THREE.Mesh(new THREE.BoxGeometry(0.058, 0.092, 0.27), metalDark);
+    body.position.set(0, 0, -0.05);
+    const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.013, 0.015, 0.20, 8), metalLight);
+    barrel.rotation.x = Math.PI / 2;
+    barrel.position.set(0, 0.018, -0.26);
+    const mag = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.15, 0.046), metalLight);
+    mag.position.set(0, -0.11, -0.03);
+    const grip = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.11, 0.05), metalDark);
+    grip.position.set(0, -0.09, 0.05);
+    const hand = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.12, 0.10), gloveMat);
+    hand.position.set(0, -0.12, 0.07);
+    const flash = new THREE.Mesh(
+        new THREE.OctahedronGeometry(0.055, 0),
+        new THREE.MeshBasicMaterial({ color: 0xffd25a })
+    );
+    flash.position.set(0, 0.018, -0.38);
+    flash.visible = false;
+    gun.add(body, barrel, mag, grip, hand, flash);
+    gun.userData.flash = flash;
+    return gun;
+}
+
 function buildFirstPersonWeaponMesh() {
     weaponViewGroup = new THREE.Group();
     weaponViewGroup.position.set(0.24, -0.22, -0.45);
@@ -14,37 +38,30 @@ function buildFirstPersonWeaponMesh() {
     const goldMat = new THREE.MeshLambertMaterial({ color: 0xf0c43c, emissive: 0x4a3500 });
     const gloveMat = new THREE.MeshLambertMaterial({ color: 0x1a1816 });
 
+    const singleGun = new THREE.Group();
+    weaponViewGroup.add(singleGun);
+
     // Hand / Glove grip
     const hand = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.14, 0.11), gloveMat);
     hand.position.set(0, -0.11, 0.06);
-    weaponViewGroup.add(hand);
+    singleGun.add(hand);
 
     // Main Receiver
     const body = new THREE.Mesh(new THREE.BoxGeometry(0.075, 0.10, 0.34), metalLight);
     body.position.set(0, 0, -0.06);
-    weaponViewGroup.add(body);
+    singleGun.add(body);
 
     // Suppressor / Barrel
     const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.024, 0.36, 8), metalDark);
     barrel.rotation.x = Math.PI / 2;
     barrel.position.set(0, 0.02, -0.36);
-    weaponViewGroup.add(barrel);
+    singleGun.add(barrel);
 
     // Wood Handguard (KF-7)
     const handguard = new THREE.Mesh(new THREE.BoxGeometry(0.085, 0.08, 0.26), woodMat);
     handguard.position.set(0, -0.01, -0.28);
     handguard.visible = false;
-    weaponViewGroup.add(handguard);
-
-    // Left Akimbo SMG (Dual ZMG-9mm)
-    const leftGun = new THREE.Group();
-    leftGun.position.set(-0.48, 0, 0);
-    const lBody = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.11, 0.28), metalDark);
-    const lMag = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.16, 0.05), metalLight);
-    lMag.position.set(0, -0.12, -0.04);
-    leftGun.add(lBody, lMag);
-    leftGun.visible = false;
-    weaponViewGroup.add(leftGun);
+    singleGun.add(handguard);
 
     // Muzzle Flash Star
     const flash = new THREE.Mesh(
@@ -53,9 +70,41 @@ function buildFirstPersonWeaponMesh() {
     );
     flash.position.set(0, 0.02, -0.58);
     flash.visible = false;
-    weaponViewGroup.add(flash);
+    singleGun.add(flash);
 
-    fpWeaponParts = { body, barrel, handguard, leftGun, flash, metalDark, metalLight, goldMat };
+    const rightSmg = makeSmgViewmodel(metalDark, metalLight, gloveMat);
+    rightSmg.position.set(0.16, -0.01, 0.02);
+    rightSmg.visible = false;
+    weaponViewGroup.add(rightSmg);
+
+    const leftSmg = makeSmgViewmodel(metalDark, metalLight, gloveMat);
+    leftSmg.position.set(-0.28, -0.01, 0.02);
+    leftSmg.visible = false;
+    weaponViewGroup.add(leftSmg);
+
+    fpWeaponParts = {
+        singleGun, body, barrel, handguard, flash,
+        rightSmg, leftSmg,
+        flashL: leftSmg.userData.flash,
+        flashR: rightSmg.userData.flash,
+        metalDark, metalLight, goldMat
+    };
+}
+
+function hideFirstPersonMuzzleFlashes() {
+    if (fpWeaponParts.flash) fpWeaponParts.flash.visible = false;
+    if (fpWeaponParts.flashL) fpWeaponParts.flashL.visible = false;
+    if (fpWeaponParts.flashR) fpWeaponParts.flashR.visible = false;
+}
+
+function showFirstPersonMuzzleFlashes(isDual, rounds) {
+    hideFirstPersonMuzzleFlashes();
+    if (isDual) {
+        if (fpWeaponParts.flashR) fpWeaponParts.flashR.visible = true;
+        if (rounds > 1 && fpWeaponParts.flashL) fpWeaponParts.flashL.visible = true;
+    } else if (fpWeaponParts.flash) {
+        fpWeaponParts.flash.visible = true;
+    }
 }
 
 function updateFirstPersonWeaponVisual(weaponId) {
@@ -65,11 +114,32 @@ function updateFirstPersonWeaponVisual(weaponId) {
     const isDual = weaponId === 'zmg';
     const isMag = weaponId === 'magnum';
 
-    fpWeaponParts.body.material = isGold ? fpWeaponParts.goldMat : (isDual ? fpWeaponParts.metalDark : fpWeaponParts.metalLight);
+    fpWeaponParts.singleGun.visible = !isDual;
+    fpWeaponParts.rightSmg.visible = isDual;
+    fpWeaponParts.leftSmg.visible = isDual;
+    hideFirstPersonMuzzleFlashes();
+
+    if (isDual) return;
+
+    fpWeaponParts.body.material = isGold ? fpWeaponParts.goldMat : fpWeaponParts.metalLight;
     fpWeaponParts.barrel.material = isGold ? fpWeaponParts.goldMat : (isMag ? fpWeaponParts.metalLight : fpWeaponParts.metalDark);
-    fpWeaponParts.barrel.scale.set(isMag ? 1.35 : 1, isRifle ? 1.35 : (isDual ? 0.65 : 1), isMag ? 1.35 : 1);
+    fpWeaponParts.barrel.scale.set(isMag ? 1.35 : 1, isRifle ? 1.35 : 1, isMag ? 1.35 : 1);
     fpWeaponParts.handguard.visible = isRifle;
-    fpWeaponParts.leftGun.visible = isDual;
+}
+
+function syncOperativeWeaponProp(ent) {
+    if (!ent || !ent.mesh || !ent.mesh.userData) return;
+    const ud = ent.mesh.userData;
+    const isDual = ent.activeWeapon === 'zmg';
+    const color = ent.activeWeapon === 'aureate' ? 0xffd700 : 0x1b1e23;
+    if (ud.gunProp) {
+        ud.gunProp.material.color.setHex(color);
+        ud.gunProp.scale.set(isDual ? 0.82 : 1, isDual ? 0.82 : 1, isDual ? 0.62 : 1);
+    }
+    if (ud.gunPropL) {
+        ud.gunPropL.visible = isDual;
+        ud.gunPropL.material.color.setHex(color);
+    }
 }
 
 // Detailed 1997 N64 Low-Poly Character Model with Hit Zones ('HEAD', 'BODY', 'LIMB')
@@ -176,6 +246,11 @@ function createOperativeMesh(charDef, entityId) {
     armR.add(armRMesh, gunProp);
     upperBody.add(armR);
 
+    const gunPropL = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.09, 0.36), gunMat.clone());
+    gunPropL.position.set(0.04, -0.20, -0.38);
+    gunPropL.visible = false;
+    armL.add(gunPropL);
+
     // Hip-Pivoted Legs & Boots
     const makeLeg = (xOff) => {
         const hip = new THREE.Group();
@@ -192,6 +267,6 @@ function createOperativeMesh(charDef, entityId) {
     const legL = makeLeg(-0.16);
     const legR = makeLeg( 0.16);
 
-    root.userData = { upperBody, headGroup, legL, legR, gunProp, gunMat };
+    root.userData = { upperBody, headGroup, legL, legR, gunProp, gunPropL, gunMat };
     return root;
 }

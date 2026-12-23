@@ -228,6 +228,7 @@ function endMatchDebrief(winnerText) {
     releasePointerLock();
     clearWorldTags();
     document.getElementById('ingame-hud').classList.add('hidden');
+    document.getElementById('respawn-banner').classList.add('hidden');
     document.getElementById('watch-screen').classList.add('hidden');
     document.getElementById('debrief-screen').classList.remove('hidden');
     document.getElementById('debrief-room').textContent = NetworkAdapter.roomCode;
@@ -253,25 +254,41 @@ function endMatchDebrief(winnerText) {
 }
 
 function toggleWatchMenu() {
+    if (Match.state === 'PLAYING' && isHostedMatch()) {
+        Match.watchOpen = !Match.watchOpen;
+        if (Match.watchOpen) {
+            releasePointerLock();
+            document.getElementById('watch-screen').classList.remove('hidden');
+            fillWatchScoreboard();
+        } else {
+            document.getElementById('watch-screen').classList.add('hidden');
+            updatePointerLockUI();
+        }
+        return;
+    }
     if (Match.state === 'PLAYING') {
         Match.state = 'PAUSED';
         releasePointerLock();
         document.getElementById('watch-screen').classList.remove('hidden');
-        document.getElementById('watch-room-code').textContent = `ROOM: ${NetworkAdapter.roomCode}`;
-        const mins = String(Math.floor(Match.elapsed / 60)).padStart(2, '0');
-        const secs = String(Math.floor(Match.elapsed % 60)).padStart(2, '0');
-        document.getElementById('watch-clock').textContent = `${mins}:${secs} ELAPSED`;
-
-        const ops = Match.entities.filter(e => !e.isWaveEnemy).sort((a, b) => b.kills - a.kills);
-        document.getElementById('watch-scoreboard-rows').innerHTML = ops.map(e => `
-            <div class="flex items-center justify-between px-3 py-1.5 rounded bg-emerald-950/50 border border-emerald-500/30">
-                <span class="${e.isLocal ? 'text-amber-300 font-bold' : 'text-emerald-200'}">${e.name}</span>
-                <span>K: <b>${e.kills}</b> | D: <b>${e.deaths}</b> | HS: <b>${e.headshots}</b></span>
-            </div>
-        `).join('');
+        fillWatchScoreboard();
     } else if (Match.state === 'PAUSED') {
         Match.state = 'PLAYING';
         document.getElementById('watch-screen').classList.add('hidden');
         updatePointerLockUI();
     }
+}
+
+function fillWatchScoreboard() {
+    document.getElementById('watch-room-code').textContent = `ROOM: ${NetworkAdapter.roomCode}`;
+    const mins = String(Math.floor(Match.elapsed / 60)).padStart(2, '0');
+    const secs = String(Math.floor(Match.elapsed % 60)).padStart(2, '0');
+    document.getElementById('watch-clock').textContent = `${mins}:${secs} ELAPSED`;
+
+    const ops = Match.entities.filter(e => !e.isWaveEnemy).sort((a, b) => b.kills - a.kills);
+    document.getElementById('watch-scoreboard-rows').innerHTML = ops.map(e => `
+        <div class="flex items-center justify-between px-3 py-1.5 rounded bg-emerald-950/50 border border-emerald-500/30">
+            <span class="${e.isLocal ? 'text-amber-300 font-bold' : 'text-emerald-200'}">${e.name}</span>
+            <span>K: <b>${e.kills}</b> | D: <b>${e.deaths}</b> | HS: <b>${e.headshots}</b></span>
+        </div>
+    `).join('');
 }

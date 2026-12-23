@@ -5,9 +5,9 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
     <title>goldenStonks // VERSUS &amp; CO-OP ARENA (1997)</title>
     <link rel="icon" type="image/png" href="img/favicon.png">
-    <script src="https://cdn.tailwindcss.com"></script>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <link rel="stylesheet" href="css/tailwind.css">
     <link rel="stylesheet" href="css/style.css">
+    <script src="js/vendor/three.min.js"></script>
 </head>
 <body>
 
@@ -47,6 +47,17 @@
 
         <!-- Screen Flash (Hit / Armor / Weapon Pickup) -->
         <div id="screen-flash" class="absolute inset-0 pointer-events-none z-10 transition-opacity duration-100 opacity-0"></div>
+
+        <!-- Respawn Overlay When Eliminated -->
+        <div id="respawn-banner" class="hidden absolute inset-0 flex flex-col items-center justify-center bg-black/45 pointer-events-none">
+            <div class="n64-font text-4xl sm:text-5xl text-red-400 tracking-wider">ELIMINATED</div>
+            <div id="respawn-killer" class="n64-font text-xl sm:text-2xl text-amber-200 mb-3">NEUTRALIZED BY BARON KRATZ</div>
+            <div id="respawn-countdown" class="n64-font text-2xl sm:text-3xl text-emerald-300">AUTO RESPAWN IN 10...</div>
+            <button id="btn-respawn" class="spy-btn mt-3 px-6 py-2 rounded font-bold text-base tracking-widest pointer-events-auto cursor-pointer">
+                RESPAWN NOW
+            </button>
+            <div class="text-[11px] text-amber-200/90 tracking-widest mt-2">PRESS [SPACE] OR WAIT 10 SECONDS</div>
+        </div>
 
         <!-- ================================================================ -->
         <!-- IN-GAME N64 MULTIPLAYER ARENA HUD                                -->
@@ -99,13 +110,6 @@
             <!-- Center Interaction / Respawn Banner -->
             <div id="hud-center-prompt" class="hidden absolute left-1/2 top-[62%] -translate-x-1/2 -translate-y-1/2 bg-black/80 border border-amber-400/75 px-3.5 py-1 rounded text-center">
                 <span id="hud-center-text" class="n64-font text-lg sm:text-2xl text-amber-300">PRESS [F] TO OPEN BLAST DOOR</span>
-            </div>
-
-            <!-- Respawn Overlay When Eliminated -->
-            <div id="respawn-banner" class="hidden absolute inset-0 z-25 flex flex-col items-center justify-center bg-black/45 pointer-events-none">
-                <div class="n64-font text-4xl sm:text-5xl text-red-400 tracking-wider">ELIMINATED</div>
-                <div id="respawn-killer" class="n64-font text-xl sm:text-2xl text-amber-200 mb-3">NEUTRALIZED BY BARON KRATZ</div>
-                <div id="respawn-countdown" class="n64-font text-2xl sm:text-3xl text-emerald-300">RESPAWNING IN 2...</div>
             </div>
 
             <!-- Free-Aim Crosshair + Hitmarker -->
@@ -238,6 +242,10 @@
                                 <div class="font-bold text-xs">MAN WITH AUREATE GUN</div>
                                 <div class="text-[10px] opacity-80">1-Shot Gold Pistol on Catwalk</div>
                             </button>
+                            <button data-mode="surprise" class="mode-btn spy-btn p-2 rounded text-left">
+                                <div class="font-bold text-xs">SURPRISE</div>
+                                <div class="text-[10px] opacity-80">Random mode each launch</div>
+                            </button>
                         </div>
                     </div>
 
@@ -248,6 +256,7 @@
                                 <button data-loadout="standard" class="loadout-btn spy-btn selected px-2 py-1 rounded text-[11px] font-bold">ESPIONAGE</button>
                                 <button data-loadout="automatics" class="loadout-btn spy-btn px-2 py-1 rounded text-[11px] font-bold">DUAL SMGs</button>
                                 <button data-loadout="heavy" class="loadout-btn spy-btn px-2 py-1 rounded text-[11px] font-bold">MAGNUM + MINES</button>
+                                <button data-loadout="surprise" class="loadout-btn spy-btn px-2 py-1 rounded text-[11px] font-bold">SURPRISE</button>
                             </div>
                         </div>
 
@@ -272,8 +281,8 @@
                                 PAINTBALL: OFF
                             </button>
                         </div>
-                        <div class="text-[11px] text-emerald-400/90">
-                            NetAdapter: Local Sim + WebSocket Ready
+                        <div id="lobby-net-line" class="text-[11px] text-emerald-400/90">
+                            NetAdapter: Local Sim // P2P when hosted
                         </div>
                     </div>
                 </div>
@@ -297,7 +306,7 @@
             <!-- Footer Launch Bar -->
             <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
                 <div id="lobby-status-msg" class="text-xs text-emerald-400">
-                    ROOM READY // SIMULATED BOT AGENTS FILLING PEER SLOTS FOR PROTOTYPE TESTING
+                    SOLO READY // BOTS FILL EMPTY SLOTS // HOST OR JOIN FOR P2P
                 </div>
                 <button id="btn-start-match" class="spy-btn px-7 py-2.5 rounded font-bold text-base sm:text-lg tracking-widest uppercase">
                     LAUNCH ARENA MATCH &rarr;
@@ -364,6 +373,7 @@
 
 <script src="js/config/characters.js"></script>
 <script src="js/config/weapons.js"></script>
+<script src="js/net/protocol.js"></script>
 <script src="js/net/network.js"></script>
 <script src="js/config/lobby.js"></script>
 <script src="js/audio/sound.js"></script>
@@ -375,6 +385,7 @@
 <script src="js/game/player.js"></script>
 <script src="js/game/bots.js"></script>
 <script src="js/game/systems.js"></script>
+<script src="js/game/netsync.js"></script>
 <script src="js/ui/hud.js"></script>
 <script src="js/ui/lobby-ui.js"></script>
 <script src="js/main.js"></script>

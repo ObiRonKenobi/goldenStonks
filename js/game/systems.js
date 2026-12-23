@@ -2,6 +2,7 @@
 // DOORS, PICKUPS, MINES, EFFECTS & SURVIVAL WAVES
 // ============================================================================
 function updateWorldSystems(dt) {
+    const authoritative = isAuthoritativeSim();
     // Animate Blast Doors
     blastDoors.forEach(d => {
         if (d.isOpen && d.autoCloseTimer > 0) {
@@ -11,11 +12,13 @@ function updateWorldSystems(dt) {
         const target = d.isOpen ? 1 : 0;
         d.openAmount = THREE.MathUtils.lerp(d.openAmount, target, Math.min(1, dt * 4.5));
         d.mesh.position.y = d.baseY + d.openAmount * 3.85;
+        d.mesh.userData.blocksShots = d.openAmount < 0.72;
     });
 
     // Animate & Collect Pickups
     pickups.forEach(pk => {
         if (!pk.active) {
+            if (!authoritative) return;
             pk.respawnTimer -= dt;
             if (pk.respawnTimer <= 0 && (!pk.isAureate || !Match.aureateCarrierId)) {
                 pk.active = true;
@@ -26,6 +29,7 @@ function updateWorldSystems(dt) {
         pk.itemMesh.rotation.y += dt * 1.9;
         pk.itemMesh.position.y = Math.sin(Match.elapsed * 3.2) * 0.10;
 
+        if (!authoritative) return;
         for (let i = 0; i < Match.entities.length; i++) {
             const ent = Match.entities[i];
             if (ent.dead) continue;
@@ -73,13 +77,14 @@ function updateWorldSystems(dt) {
         if (m.exploded) { activeMines.splice(i, 1); continue; }
         m.led.visible = Math.floor(Match.elapsed * 6) % 2 === 0;
         if (m.armTimer > 0) { m.armTimer -= dt; continue; }
+        if (!authoritative) continue;
 
         for (let j = 0; j < Match.entities.length; j++) {
             const ent = Match.entities[j];
             if (ent.dead) continue;
-            if (ent.id !== m.ownerId && ent.team === m.team) continue;
+            if (!isMineEnemy(m, ent)) continue;
             if (ent.pos.distanceTo(m.pos) < 2.2) {
-                detonateMine(m);
+                detonateMine(m, ent);
                 break;
             }
         }
@@ -97,7 +102,7 @@ function updateWorldSystems(dt) {
     }
 
     // Co-Op Survival Wave Spawner
-    if (LobbyConfig.mode === 'coop_survival') {
+    if (authoritative && LobbyConfig.mode === 'coop_survival') {
         const aliveEnemies = Match.entities.filter(e => e.isWaveEnemy && !e.dead).length;
         if (aliveEnemies === 0) {
             spawnSurvivalWave(Match.wave);
@@ -125,7 +130,7 @@ function spawnSurvivalWave(waveNum) {
             name: `SYNDICATE ${i + 1}`,
             shortName: `SYNDICATE`,
             charDef,
-            isLocal: false, isBot: true, isWaveEnemy: true, team: 'RED',
+            isLocal: false, isRemote: false, isBot: true, isWaveEnemy: true, team: 'RED',
             pos: new THREE.Vector3(), velY: 0, grounded: true, yaw: 0, pitch: 0,
             health: 65 + waveNum * 10, armor: 0, dead: false, respawnTimer: 999,
             flinchTimer: 0, walkCycle: 0, isCrouching: false, isSprinting: false, eyeHeight: 1.62,

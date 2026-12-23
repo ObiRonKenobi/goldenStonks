@@ -36,6 +36,7 @@ function switchLocalWeapon(slotNum) {
     updateFirstPersonWeaponVisual(wDef.id);
     SoundFX.playWeaponSwap();
     updateHUD();
+    if (isHostedMatch() && !isHost()) noteLocalEdge('weapon', slotNum);
 }
 
 function fireCombatantWeapon(shooter, aimDir) {
@@ -43,14 +44,20 @@ function fireCombatantWeapon(shooter, aimDir) {
     const wDef = WEAPONS[shooter.activeWeapon];
     const st = shooter.ammo[shooter.activeWeapon];
     if (!wDef || !st) return;
+    if (!isAuthoritativeSim()) {
+        fireCosmeticShot(shooter, aimDir, wDef, st);
+        return;
+    }
 
     if (st.mag <= 0) {
         if (st.reserve > 0) startEntityReload(shooter);
         return;
     }
 
-    st.mag--;
-    shooter.shotsFired++;
+    const isDual = !!wDef.dual;
+    const rounds = isDual ? Math.min(wDef.ammoPerShot || 2, st.mag) : 1;
+    st.mag -= rounds;
+    shooter.shotsFired += rounds;
     shooter.fireCooldown = wDef.fireRate;
 
     // Accuracy tightens when crouched or Free-Aiming
@@ -59,19 +66,14 @@ function fireCombatantWeapon(shooter, aimDir) {
     if (shooter.isLocal && LocalInput.freeAim) spread *= 0.55;
     if (shooter.isBot) spread *= (LobbyConfig.botSkill === 0 ? 3.2 : (LobbyConfig.botSkill === 1 ? 1.9 : 1.1));
 
-    const dir = aimDir.clone();
-    dir.x += (Math.random() - 0.5) * spread;
-    dir.y += (Math.random() - 0.5) * spread;
-    dir.z += (Math.random() - 0.5) * spread;
-    dir.normalize();
-
     const origin = new THREE.Vector3(shooter.pos.x, shooter.pos.y + shooter.eyeHeight, shooter.pos.z);
 
     if (shooter.isLocal) {
         SoundFX.playShoot(wDef.sound, 1.15, 0.0, 0.0);
-        Match.recoilPitch = Math.min(0.14, Match.recoilPitch + (wDef.id === 'magnum' ? 0.08 : 0.025));
+        if (rounds > 1) SoundFX.playShoot(wDef.sound, 1.05, 0.0, 0.0);
+        Match.recoilPitch = Math.min(0.14, Match.recoilPitch + (wDef.id === 'magnum' ? 0.08 : (isDual ? 0.03 : 0.025)));
         Match.muzzleTimer = 0.045;
-        if (fpWeaponParts.flash) fpWeaponParts.flash.visible = true;
+        showFirstPersonMuzzleFlashes(isDual, rounds);
         updateHUD();
     } else if (Match.localPlayer) {
         const lp = Match.localPlayer;
@@ -86,11 +88,61 @@ function fireCombatantWeapon(shooter, aimDir) {
             const dz = shooter.pos.z - lp.pos.z;
             const pan = dToP > 0.1 ? Math.max(-0.85, Math.min(0.85, (dx * rightX + dz * rightZ) / dToP)) : 0;
             SoundFX.playShoot(wDef.sound, Math.max(0.06, distVol * 0.92), distMuffle, pan);
+            if (rounds > 1) SoundFX.playShoot(wDef.sound, Math.max(0.05, distVol * 0.82), distMuffle, pan);
         }
     }
 
+    resolveHitscanShot(shooter, origin, aimDir, wDef, spread, isDual ? 0.045 : 0);
+    if (rounds > 1) {
+        resolveHitscanShot(shooter, origin, aimDir, wDef, spread, -0.045);
+    }
+
+    if (st.mag === 0 && st.reserve > 0) {
+        startEntityReload(shooter);
+    }
+}
+
+function fireCosmeticShot(shooter, aimDir, wDef, st) {
+    if (st.mag <= 0) {
+        if (st.reserve > 0) startEntityReload(shooter);
+        return;
+    }
+    const isDual = !!wDef.dual;
+    const rounds = isDual ? Math.min(wDef.ammoPerShot || 2, st.mag) : 1;
+    st.mag -= rounds;
+    shooter.fireCooldown = wDef.fireRate;
+    const origin = new THREE.Vector3(shooter.pos.x, shooter.pos.y + shooter.eyeHeight, shooter.pos.z);
+    if (shooter.isLocal) {
+        SoundFX.playShoot(wDef.sound, 1.15, 0.0, 0.0);
+        if (rounds > 1) SoundFX.playShoot(wDef.sound, 1.05, 0.0, 0.0);
+        Match.recoilPitch = Math.min(0.14, Match.recoilPitch + (wDef.id === 'magnum' ? 0.08 : (isDual ? 0.03 : 0.025)));
+        Match.muzzleTimer = 0.045;
+        showFirstPersonMuzzleFlashes(isDual, rounds);
+        updateHUD();
+    }
+    const dir = aimDir.clone().normalize();
+    spawnTracer(origin.clone().addScaledVector(dir, 0.55), origin.clone().addScaledVector(dir, wDef.range), wDef.id === 'aureate' ? 0xffd700 : 0xffe49e);
+}
+
+function resolveHitscanShot(shooter, origin, aimDir, wDef, spread, yawOffset) {
+    const dir = aimDir.clone();
+    if (yawOffset) {
+        const right = new THREE.Vector3(Math.cos(shooter.yaw), 0, -Math.sin(shooter.yaw));
+        dir.addScaledVector(right, yawOffset);
+    }
+    dir.x += (Math.random() - 0.5) * spread;
+    dir.y += (Math.random() - 0.5) * spread;
+    dir.z += (Math.random() - 0.5) * spread;
+    dir.normalize();
+
+    const shotOrigin = origin.clone();
+    if (yawOffset) {
+        const right = new THREE.Vector3(Math.cos(shooter.yaw), 0, -Math.sin(shooter.yaw));
+        shotOrigin.addScaledVector(right, yawOffset * 2.4);
+    }
+
     // Build raycast targets (arena geometry, enemy operatives, and active proximity mines)
-    const ray = new THREE.Raycaster(origin, dir, 0.1, wDef.range);
+    const ray = new THREE.Raycaster(shotOrigin, dir, 0.1, wDef.range);
     const targets = [arenaGroup];
     Match.entities.forEach(e => {
         if (e.id !== shooter.id && !e.dead && e.mesh) targets.push(e.mesh);
@@ -99,8 +151,8 @@ function fireCombatantWeapon(shooter, aimDir) {
         if (!m.exploded && m.mesh) targets.push(m.mesh);
     });
 
-    const hits = ray.intersectObjects(targets, true);
-    let endPoint = origin.clone().addScaledVector(dir, wDef.range);
+    const hits = ray.intersectObjects(targets, true).filter(h => h.object.userData.blocksShots !== false);
+    let endPoint = shotOrigin.clone().addScaledVector(dir, wDef.range);
     let hitLocalPlayer = false;
     let localHitDist = Infinity;
     let localZone = 'BODY';
@@ -115,7 +167,7 @@ function fireCombatantWeapon(shooter, aimDir) {
         );
         const hitPt = new THREE.Vector3();
         if (ray.ray.intersectBox(pBox, hitPt)) {
-            const d = origin.distanceTo(hitPt);
+            const d = shotOrigin.distanceTo(hitPt);
             if (d <= wDef.range) {
                 hitLocalPlayer = true;
                 localHitDist = d;
@@ -129,13 +181,14 @@ function fireCombatantWeapon(shooter, aimDir) {
 
     let firstHit = hits.length > 0 ? hits[0] : null;
     if (hitLocalPlayer && (!firstHit || localHitDist < firstHit.distance)) {
-        endPoint = origin.clone().addScaledVector(dir, localHitDist);
+        endPoint = shotOrigin.clone().addScaledVector(dir, localHitDist);
         applyBulletDamage(shooter, Match.localPlayer, wDef, localZone);
     } else if (firstHit) {
         endPoint = firstHit.point.clone();
         const ud = firstHit.object.userData || {};
         if (ud.mineRef) {
-            detonateMine(ud.mineRef, shooter);
+            if (isMineEnemy(ud.mineRef, shooter)) detonateMine(ud.mineRef, shooter);
+            else spawnImpactDecal(firstHit.point, firstHit.face ? firstHit.face.normal : new THREE.Vector3(0, 1, 0));
         } else if (ud.entityId) {
             const victim = Match.entities.find(e => e.id === ud.entityId);
             if (victim && !victim.dead) {
@@ -146,11 +199,7 @@ function fireCombatantWeapon(shooter, aimDir) {
         }
     }
 
-    spawnTracer(origin.clone().addScaledVector(dir, 0.55), endPoint, wDef.id === 'aureate' ? 0xffd700 : 0xffe49e);
-
-    if (st.mag === 0 && st.reserve > 0) {
-        startEntityReload(shooter);
-    }
+    spawnTracer(shotOrigin.clone().addScaledVector(dir, 0.55), endPoint, wDef.id === 'aureate' ? 0xffd700 : 0xffe49e);
 }
 
 // Headshots (3.1x) > Torso (1.0x) > Limbs (0.45x)
@@ -206,7 +255,7 @@ function handleElimination(killer, victim, weaponLabel, isHeadshot) {
     if (victim.dead) return;
     victim.dead = true;
     victim.deaths++;
-    victim.respawnTimer = victim.isWaveEnemy ? 999 : 2.6;
+    victim.respawnTimer = respawnDelayFor(victim);
 
     if (victim.mesh) {
         victim.mesh.rotation.x = -Math.PI * 0.48;
@@ -244,7 +293,8 @@ function handleElimination(killer, victim, weaponLabel, isHeadshot) {
         document.getElementById('respawn-killer').textContent = killer && killer.id !== victim.id
             ? `NEUTRALIZED BY ${killer.shortName} (${weaponLabel})`
             : 'SELF-ELIMINATED';
-        document.getElementById('respawn-banner').classList.remove('hidden');
+        showRespawnBanner(victim);
+        releasePointerLock();
     }
 
     updateHUD();
@@ -292,6 +342,12 @@ function throwProximityMine(owner) {
     }
 }
 
+function isMineEnemy(mine, ent) {
+    if (!mine || !ent || ent.dead) return false;
+    if (ent.id === mine.ownerId) return false;
+    return ent.team !== mine.team;
+}
+
 function detonateMine(mine, triggerAttacker = null) {
     if (mine.exploded) return;
     mine.exploded = true;
@@ -307,7 +363,7 @@ function detonateMine(mine, triggerAttacker = null) {
     dynamicGroup.add(boom);
     bulletsFX.push({ mesh: boom, life: 0.26, grow: true });
 
-    const owner = triggerAttacker || Match.entities.find(e => e.id === mine.ownerId) || Match.localPlayer;
+    const owner = Match.entities.find(e => e.id === mine.ownerId) || triggerAttacker || null;
     Match.entities.forEach(ent => {
         if (ent.dead) return;
         const dist = ent.pos.distanceTo(mine.pos);

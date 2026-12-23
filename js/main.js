@@ -5,9 +5,8 @@
  * CURSOR DEPLOYMENT ARCHITECTURE NOTES:
  * 1. `LobbyConfig` & `NetworkAdapter` handle 6-char room codes, 4 player slots,
  *    character skins, teams (MI-6 Gold vs Red Syndicate), and rulesets.
- * 2. `NetworkAdapter` runs in `LOCAL_SIMULATION` mode with intelligent Bot Peers
- *    for instant solo testing; wire `NetworkAdapter.connect()` to WebSockets /
- *    PartyKit / Supabase Realtime when deploying to your website.
+ * 2. `NetworkAdapter` runs solo in `LOCAL_SIMULATION`. Host/Join uses same-origin
+ *    `/signal` plus host-star WebRTC data channels. No PartyKit or Supabase.
  * ============================================================================
  */
 
@@ -29,10 +28,15 @@ function animate(now) {
                 if (Match.toastTimer <= 0) document.getElementById('hud-toast').style.opacity = '0';
             }
             updateLocalPlayer(dt);
-            updateBots(dt);
+            if (isAuthoritativeSim()) {
+                updateRemoteHumans(dt);
+                updateBots(dt);
+            }
             updateWorldSystems(dt);
+            updateNetSync(dt);
             drawRadar();
             updateWorldTags();
+            if (Match.watchOpen) fillWatchScoreboard();
         } else if (Match.state === 'LOBBY') {
             // Smooth orbiting preview camera over the Bunker Complex
             const angle = now * 0.00022;

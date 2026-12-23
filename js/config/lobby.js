@@ -1,9 +1,14 @@
 // ============================================================================
 // MATCH SETTINGS & ROOM SLOTS
 // ============================================================================
+const MATCH_MODES = ['squad_versus', 'coop_survival', 'ffa', 'aureate_gun'];
+const LOADOUT_SETS = ['standard', 'automatics', 'heavy'];
+
 const LobbyConfig = {
-    mode: 'squad_versus',   // 'squad_versus' | 'coop_survival' | 'ffa' | 'aureate_gun'
-    loadout: 'standard',    // 'standard' | 'automatics' | 'heavy'
+    mode: 'squad_versus',   // lobby choice, including 'surprise'
+    loadout: 'standard',    // lobby choice, including 'surprise'
+    modeChoice: 'squad_versus',
+    loadoutChoice: 'standard',
     scoreLimit: 10,
     licenseToKill: false,
     radarEnabled: true,
@@ -11,9 +16,86 @@ const LobbyConfig = {
     paintballMode: false,
     botSkill: 1,            // 0: Operative, 1: 00-Agent, 2: 00-Stonks
     slots: [
-        { idx: 0, type: 'LOCAL', charIdx: 0, team: 'GOLD', ready: true },
-        { idx: 1, type: 'BOT',   charIdx: 1, team: 'GOLD', ready: true },
-        { idx: 2, type: 'BOT',   charIdx: 2, team: 'RED',  ready: true },
-        { idx: 3, type: 'BOT',   charIdx: 3, team: 'RED',  ready: true }
+        { idx: 0, type: 'LOCAL', peerId: null, charIdx: 0, team: 'GOLD', ready: true },
+        { idx: 1, type: 'BOT',   peerId: null, charIdx: 1, team: 'GOLD', ready: true },
+        { idx: 2, type: 'BOT',   peerId: null, charIdx: 2, team: 'RED',  ready: true },
+        { idx: 3, type: 'BOT',   peerId: null, charIdx: 3, team: 'RED',  ready: true }
     ]
 };
+
+function getLocalSlot() {
+    return LobbyConfig.slots[NetworkAdapter.localSlotIndex] || LobbyConfig.slots[0];
+}
+
+function isHost() {
+    return NetworkAdapter.mode === 'LOCAL_SIMULATION' || NetworkAdapter.role === 'host';
+}
+
+function isHostedMatch() {
+    return NetworkAdapter.mode === 'SIGNALING' && NetworkAdapter.role !== null;
+}
+
+function isAuthoritativeSim() {
+    return !isHostedMatch() || isHost();
+}
+
+function isRemoteHuman(ent) {
+    return !!(ent && ent.isRemote);
+}
+
+function humanSlotCount() {
+    return LobbyConfig.slots.filter(s => s.type === 'LOCAL' || s.type === 'REMOTE').length;
+}
+
+function fillEmptySlotsAsBots() {
+    LobbyConfig.slots.forEach(slot => {
+        if (slot.type !== 'LOCAL' && slot.type !== 'REMOTE') {
+            slot.type = 'BOT';
+            slot.peerId = null;
+        }
+    });
+}
+
+let lastSurpriseMode = null;
+let lastSurpriseLoadout = null;
+
+function pickRandomEntry(list, avoid) {
+    const pool = (avoid && list.length > 1) ? list.filter(item => item !== avoid) : list;
+    return pool[Math.floor(Math.random() * pool.length)];
+}
+
+function resolveMatchSetup() {
+    LobbyConfig.modeChoice = LobbyConfig.modeChoice || LobbyConfig.mode;
+    LobbyConfig.loadoutChoice = LobbyConfig.loadoutChoice || LobbyConfig.loadout;
+    if (LobbyConfig.modeChoice === 'surprise') {
+        LobbyConfig.mode = pickRandomEntry(MATCH_MODES, lastSurpriseMode);
+        lastSurpriseMode = LobbyConfig.mode;
+    } else {
+        LobbyConfig.mode = LobbyConfig.modeChoice;
+    }
+    if (LobbyConfig.loadoutChoice === 'surprise') {
+        LobbyConfig.loadout = pickRandomEntry(LOADOUT_SETS, lastSurpriseLoadout);
+        lastSurpriseLoadout = LobbyConfig.loadout;
+    } else {
+        LobbyConfig.loadout = LobbyConfig.loadoutChoice;
+    }
+}
+
+function restoreLobbyChoices() {
+    LobbyConfig.mode = LobbyConfig.modeChoice || LobbyConfig.mode;
+    LobbyConfig.loadout = LobbyConfig.loadoutChoice || LobbyConfig.loadout;
+}
+
+function applyLocalSlotPerspective() {
+    const localIdx = NetworkAdapter.localSlotIndex;
+    LobbyConfig.slots.forEach((slot, idx) => {
+        slot.idx = idx;
+        if (idx === localIdx && (slot.type === 'LOCAL' || slot.type === 'REMOTE' || slot.peerId)) {
+            slot.type = 'LOCAL';
+        } else if (slot.peerId && idx !== localIdx) {
+            slot.type = 'REMOTE';
+        } else if (slot.type !== 'LOCAL' && slot.type !== 'REMOTE') {
+            slot.type = 'BOT';
+        }
+    });
+}

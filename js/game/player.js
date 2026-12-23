@@ -183,7 +183,7 @@ function setupInputListeners() {
         if (document.activeElement && document.activeElement.tagName === 'INPUT') return;
 
         if (e.code === 'Escape' || e.code === 'Backquote') {
-            if (Match.state === 'PAUSED') {
+            if (Match.state === 'PAUSED' || Match.watchOpen) {
                 toggleWatchMenu();
             } else if (LocalInput.pointerCaptured) {
                 releasePointerLock();
@@ -202,6 +202,12 @@ function setupInputListeners() {
         if (Match.state !== 'PLAYING') return;
         const p = Match.localPlayer;
         if (!p) return;
+
+        if (p.dead && (e.code === 'Space' || e.code === 'Enter')) {
+            e.preventDefault();
+            requestLocalRespawn();
+            return;
+        }
 
         if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) {
             e.preventDefault();
@@ -230,12 +236,22 @@ function setupInputListeners() {
             p.grounded = false;
             p.isCrouching = false;
             updateStanceHUD(p);
+            if (isHostedMatch() && !isHost()) noteLocalEdge('jump');
         }
 
         // Combat & Interaction Hotkeys
-        if (e.code === 'KeyR') startEntityReload(p);
-        if (e.code === 'KeyG') throwProximityMine(p);
-        if (e.code === 'KeyF') tryToggleNearestDoor(p);
+        if (e.code === 'KeyR') {
+            startEntityReload(p);
+            if (isHostedMatch() && !isHost()) noteLocalEdge('reload');
+        }
+        if (e.code === 'KeyG') {
+            if (isHostedMatch() && !isHost()) noteLocalEdge('mine');
+            else throwProximityMine(p);
+        }
+        if (e.code === 'KeyF') {
+            if (isHostedMatch() && !isHost()) noteLocalEdge('door');
+            else tryToggleNearestDoor(p);
+        }
         if (e.code === 'Digit1') switchLocalWeapon(1);
         if (e.code === 'Digit2') switchLocalWeapon(2);
         if (e.code === 'Digit3') switchLocalWeapon(3);
@@ -277,6 +293,28 @@ function setupInputListeners() {
     }
 }
 
+function showRespawnBanner(ent) {
+    const banner = document.getElementById('respawn-banner');
+    if (banner) banner.classList.remove('hidden');
+    updateRespawnCountdown(ent || Match.localPlayer);
+}
+
+function updateRespawnCountdown(ent) {
+    const el = document.getElementById('respawn-countdown');
+    if (!el || !ent) return;
+    el.textContent = `AUTO RESPAWN IN ${Math.max(0, Math.ceil(ent.respawnTimer))}...`;
+}
+
+function requestLocalRespawn() {
+    const p = Match.localPlayer;
+    if (!p || !p.dead || Match.state !== 'PLAYING') return;
+    if (isHostedMatch() && !isHost()) {
+        noteLocalEdge('respawn');
+        return;
+    }
+    respawnEntity(p);
+}
+
 function fireLocalPlayer() {
     const p = Match.localPlayer;
     if (!p || p.dead) return;
@@ -292,6 +330,46 @@ function fireLocalPlayer() {
         aimDir = new THREE.Vector3(0, 0, -1).applyEuler(new THREE.Euler(p.pitch, p.yaw, 0, 'YXZ')).normalize();
     }
     fireCombatantWeapon(p, aimDir);
+}
+
+function applyCombatantMotion(ent, input, dt) {
+    const fwd = new THREE.Vector3(-Math.sin(ent.yaw), 0, -Math.cos(ent.yaw));
+    const right = new THREE.Vector3(Math.cos(ent.yaw), 0, -Math.sin(ent.yaw));
+    const move = new THREE.Vector3();
+
+    if (input.fwd) move.add(fwd);
+    if (input.back) move.sub(fwd);
+    if (input.left) move.sub(right);
+    if (input.right) move.add(right);
+
+    const moving = move.lengthSq() > 0.001;
+    let speed = 6.6;
+    if (ent.isCrouching) speed = 3.6;
+    else if (ent.isSprinting && moving) speed = 10.4;
+    if (input.freeAim) speed *= 0.45;
+
+    if (moving) {
+        move.normalize();
+        ent.pos.addScaledVector(move, speed * dt);
+        ent.walkCycle += (ent.isSprinting ? 14 : (ent.isCrouching ? 6 : 10)) * dt;
+    }
+
+    ent.velY -= 19.5 * dt;
+    ent.pos.y += ent.velY * dt;
+    resolveHorizontalCollisions(ent.pos, 0.52);
+
+    const floorY = getArenaFloorHeight(ent.pos.x, ent.pos.z, ent.pos.y);
+    if (ent.pos.y <= floorY) {
+        ent.pos.y = floorY;
+        ent.velY = 0;
+        if (!ent.grounded) {
+            ent.grounded = true;
+            if (ent.isLocal) updateStanceHUD(ent);
+        }
+    } else {
+        ent.grounded = false;
+    }
+    return moving;
 }
 
 function tryToggleNearestDoor(ent) {
@@ -338,8 +416,8 @@ function updateLocalPlayer(dt) {
 
     if (p.dead) {
         p.respawnTimer -= dt;
-        document.getElementById('respawn-countdown').textContent = `RESPAWNING IN ${Math.max(1, Math.ceil(p.respawnTimer))}...`;
-        if (p.respawnTimer <= 0) respawnEntity(p);
+        updateRespawnCountdown(p);
+        if (p.respawnTimer <= 0 && isAuthoritativeSim()) respawnEntity(p);
         return;
     }
 
@@ -352,45 +430,13 @@ function updateLocalPlayer(dt) {
         fireLocalPlayer();
     }
 
-    // Horizontal Movement
-    const fwd = new THREE.Vector3(-Math.sin(p.yaw), 0, -Math.cos(p.yaw));
-    const right = new THREE.Vector3(Math.cos(p.yaw), 0, -Math.sin(p.yaw));
-    const move = new THREE.Vector3();
-
-    if (LocalInput.keys['KeyW'] || LocalInput.keys['ArrowUp']) move.add(fwd);
-    if (LocalInput.keys['KeyS'] || LocalInput.keys['ArrowDown']) move.sub(fwd);
-    if (LocalInput.keys['KeyA'] || LocalInput.keys['ArrowLeft']) move.sub(right);
-    if (LocalInput.keys['KeyD'] || LocalInput.keys['ArrowRight']) move.add(right);
-
-    const moving = move.lengthSq() > 0.001;
-    let speed = 6.6;
-    if (p.isCrouching) speed = 3.6;
-    else if (p.isSprinting && moving) speed = 10.4;
-    if (LocalInput.freeAim) speed *= 0.45;
-
-    if (moving) {
-        move.normalize();
-        p.pos.addScaledVector(move, speed * dt);
-        p.walkCycle += (p.isSprinting ? 14 : (p.isCrouching ? 6 : 10)) * dt;
-    }
-
-    // Vertical Gravity & Floor / Crate / Catwalk Landing
-    p.velY -= 19.5 * dt;
-    p.pos.y += p.velY * dt;
-
-    resolveHorizontalCollisions(p.pos, 0.52);
-
-    const floorY = getArenaFloorHeight(p.pos.x, p.pos.z, p.pos.y);
-    if (p.pos.y <= floorY) {
-        p.pos.y = floorY;
-        p.velY = 0;
-        if (!p.grounded) {
-            p.grounded = true;
-            updateStanceHUD(p);
-        }
-    } else {
-        p.grounded = false;
-    }
+    const moving = applyCombatantMotion(p, {
+        fwd: !!(LocalInput.keys['KeyW'] || LocalInput.keys['ArrowUp']),
+        back: !!(LocalInput.keys['KeyS'] || LocalInput.keys['ArrowDown']),
+        left: !!(LocalInput.keys['KeyA'] || LocalInput.keys['ArrowLeft']),
+        right: !!(LocalInput.keys['KeyD'] || LocalInput.keys['ArrowRight']),
+        freeAim: !!LocalInput.freeAim
+    }, dt);
 
     // Smooth Crouch Eye-Height & Sprint FOV Kick
     const targetEye = p.isCrouching ? 1.02 : 1.62;
@@ -411,13 +457,15 @@ function updateLocalPlayer(dt) {
     const bobX = moving && p.grounded ? Math.cos(p.walkCycle * 0.5) * 0.016 : 0;
     const bobY = moving && p.grounded ? Math.sin(p.walkCycle) * 0.014 : 0;
     const reloadDip = p.reloadTimer > 0 ? -0.18 : 0;
-    weaponViewGroup.position.x = THREE.MathUtils.lerp(weaponViewGroup.position.x, (LocalInput.freeAim ? 0.10 : 0.24) + bobX, 0.18);
+    const dualHold = p.activeWeapon === 'zmg';
+    const holdX = dualHold ? (LocalInput.freeAim ? 0.04 : 0.10) : (LocalInput.freeAim ? 0.10 : 0.24);
+    weaponViewGroup.position.x = THREE.MathUtils.lerp(weaponViewGroup.position.x, holdX + bobX, 0.18);
     weaponViewGroup.position.y = THREE.MathUtils.lerp(weaponViewGroup.position.y, -0.22 + bobY + reloadDip, 0.18);
     weaponViewGroup.position.z = THREE.MathUtils.lerp(weaponViewGroup.position.z, -0.45 + Match.recoilPitch * 0.6, 0.22);
 
     if (Match.muzzleTimer > 0) {
         Match.muzzleTimer -= dt;
-        if (Match.muzzleTimer <= 0 && fpWeaponParts.flash) fpWeaponParts.flash.visible = false;
+        if (Match.muzzleTimer <= 0) hideFirstPersonMuzzleFlashes();
     }
 
     // Blast Door Prompt

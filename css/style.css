@@ -1,4 +1,18 @@
-@import url('https://fonts.googleapis.com/css2?family=Share+Tech+Mono&family=VT323&display=swap');
+@font-face {
+    font-family: 'Share Tech Mono';
+    font-style: normal;
+    font-weight: 400;
+    font-display: swap;
+    src: url('fonts/share-tech-mono.woff2') format('woff2');
+}
+
+@font-face {
+    font-family: 'VT323';
+    font-style: normal;
+    font-weight: 400;
+    font-display: swap;
+    src: url('fonts/vt323.woff2') format('woff2');
+}
 
 * {
     box-sizing: border-box;
@@ -111,6 +125,14 @@ body, html {
     border-color: #f5cc5c;
     color: #fff3c4;
     box-shadow: 0 0 12px rgba(245, 204, 92, 0.32);
+}
+
+#respawn-banner {
+    z-index: 30;
+}
+
+#btn-respawn {
+    pointer-events: auto;
 }
 
 /* Iconic Crimson Elimination Wipe */

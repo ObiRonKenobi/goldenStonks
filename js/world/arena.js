@@ -185,7 +185,7 @@ function createBlastDoor(x, z, axis, mat) {
     const d = axis === 'z' ? 4.2 : 0.55;
     const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, 4.2, d), mat);
     mesh.position.set(x, 2.1, z);
-    mesh.userData = { isWorld: true };
+    mesh.userData = { isWorld: true, blocksShots: true };
     arenaGroup.add(mesh);
 
     blastDoors.push({

@@ -11,6 +11,7 @@ function updateBots(dt) {
         }
 
         if (bot.dead) {
+            if (bot.isWaveEnemy) return;
             bot.respawnTimer -= dt;
             if (bot.respawnTimer <= 0) respawnEntity(bot);
             return;
@@ -83,7 +84,7 @@ function updateBots(dt) {
             const aimPt = new THREE.Vector3(target.pos.x, target.pos.y + (target.isCrouching ? 0.85 : 1.3), target.pos.z);
             const dir = aimPt.sub(origin).normalize();
             const losRay = new THREE.Raycaster(origin, dir, 0.2, horizDist - 0.5);
-            const blocked = losRay.intersectObjects(arenaGroup.children, true).length > 0;
+            const blocked = losRay.intersectObjects(arenaGroup.children, true).some(h => h.object.userData.blocksShots !== false);
             if (!blocked) {
                 bot.aiReactTimer -= dt;
                 if (bot.aiReactTimer <= 0) {
@@ -110,9 +111,7 @@ function updateBots(dt) {
                     ud.upperBody.rotation.x = THREE.MathUtils.lerp(ud.upperBody.rotation.x, 0, 0.2);
                     ud.headGroup.rotation.x = THREE.MathUtils.lerp(ud.headGroup.rotation.x, 0, 0.2);
                 }
-                if (ud.gunProp) {
-                    ud.gunProp.material.color.setHex(bot.activeWeapon === 'aureate' ? 0xffd700 : 0x1b1e23);
-                }
+                syncOperativeWeaponProp(bot);
             }
         }
     });
