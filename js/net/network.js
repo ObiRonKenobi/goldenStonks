@@ -179,6 +179,7 @@ const NetworkAdapter = {
             slot.peerId = null;
             slot.type = idx === 0 ? 'LOCAL' : 'BOT';
             slot.tag = idx === 0 ? (LobbyConfig.localTag || '') : '';
+            slot.active = true;
         });
         applySessionTagToSlots();
     },
@@ -204,8 +205,10 @@ const NetworkAdapter = {
                 slot.peerId = idx === 0 ? this.peerId : null;
                 slot.type = idx === 0 ? 'LOCAL' : 'BOT';
                 slot.tag = idx === 0 ? (LobbyConfig.localTag || '') : '';
+                slot.active = true;
             });
             applySessionTagToSlots();
+            if (typeof refreshEmptySlotTypes === 'function') refreshEmptySlotTypes();
             this.emit('hosted', msg);
             this.broadcastLobby();
             return;
@@ -235,7 +238,9 @@ const NetworkAdapter = {
                 if (slot) {
                     slot.type = 'REMOTE';
                     slot.peerId = msg.peerId;
+                    slot.active = true;
                 }
+                if (typeof refreshEmptySlotTypes === 'function') refreshEmptySlotTypes();
                 this.ensurePeer(msg.peerId, true);
                 this.broadcastLobby();
             }
@@ -256,6 +261,7 @@ const NetworkAdapter = {
                         slot.type = 'BOT';
                     }
                 });
+                if (typeof refreshEmptySlotTypes === 'function') refreshEmptySlotTypes();
                 this.broadcastLobby();
             }
             this.emit('peer_left', msg);

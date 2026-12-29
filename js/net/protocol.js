@@ -20,7 +20,8 @@ const ALLOWED_MODES = ['squad_versus', 'coop_survival', 'ffa', 'aureate_gun', 'l
 const ALLOWED_LOADOUTS = ['standard', 'automatics', 'heavy', 'surprise'];
 const ALLOWED_WEAPONS = ['s9', 'kf7', 'zmg', 'magnum', 'aureate'];
 const ALLOWED_SCORE_LIMITS = [10, 15, 20];
-const ALLOWED_SLOT_TYPES = ['LOCAL', 'REMOTE', 'BOT'];
+const ALLOWED_SLOT_TYPES = ['LOCAL', 'REMOTE', 'BOT', 'OPEN'];
+const ALLOWED_BOT_FILL = ['balance', 'fill'];
 
 function finiteNum(value, fallback) {
     const n = Number(value);
@@ -80,7 +81,8 @@ function lobbyConfigPayload() {
         autoAimEnabled: LobbyConfig.autoAimEnabled,
         bigHeadMode: LobbyConfig.bigHeadMode,
         paintballMode: LobbyConfig.paintballMode,
-        botSkill: LobbyConfig.botSkill
+        botSkill: LobbyConfig.botSkill,
+        botFill: LobbyConfig.botFill === 'fill' ? 'fill' : 'balance'
     };
 }
 
@@ -99,6 +101,7 @@ function applyLobbyConfigPayload(cfg) {
     LobbyConfig.bigHeadMode = !!cfg.bigHeadMode;
     LobbyConfig.paintballMode = !!cfg.paintballMode;
     LobbyConfig.botSkill = Math.max(0, Math.min(2, Math.floor(finiteNum(cfg.botSkill, LobbyConfig.botSkill))));
+    LobbyConfig.botFill = ALLOWED_BOT_FILL.indexOf(cfg.botFill) >= 0 ? cfg.botFill : (LobbyConfig.botFill || 'balance');
 }
 
 function sanitizeRemoteSlot(raw, idx) {
@@ -111,7 +114,8 @@ function sanitizeRemoteSlot(raw, idx) {
         charIdx: clampCharIdx(s.charIdx),
         team: sanitizeTeam(s.team) === 'RED' ? 'RED' : 'GOLD',
         tag: tagFn(s.tag),
-        ready: true
+        ready: true,
+        active: sanitizeSlotType(s.type) !== 'OPEN' && s.active !== false
     };
 }
 
@@ -256,7 +260,8 @@ function serializeSlots() {
         peerId: s.peerId || null,
         charIdx: s.charIdx,
         team: s.team,
-        tag: s.type === 'BOT' ? '' : sanitizePlayerTag(s.tag),
-        ready: true
+        tag: (s.type === 'BOT' || s.type === 'OPEN') ? '' : sanitizePlayerTag(s.tag),
+        ready: true,
+        active: s.type !== 'OPEN' && s.active !== false
     }));
 }

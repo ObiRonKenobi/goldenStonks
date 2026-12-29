@@ -91,6 +91,8 @@ function createCombatant(slotCfg, idx) {
         aiStrafeDir: Math.random() < 0.5 ? -1 : 1,
         aiStrafeTimer: 1.2,
         aiReactTimer: 0,
+        aiTargetId: null,
+        aiAcquireTimer: 0,
         mesh: null
     };
 

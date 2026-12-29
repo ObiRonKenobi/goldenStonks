@@ -222,14 +222,18 @@ function applyRemoteLaunch(msg) {
         msg.slots.forEach((s, i) => {
             if (i > 3) return;
             const clean = sanitizeRemoteSlot(s, i);
+            const human = !!clean.peerId;
             LobbyConfig.slots[i] = {
                 idx: i,
-                type: clean.peerId && clean.peerId === NetworkAdapter.peerId ? 'LOCAL' : (clean.peerId ? 'REMOTE' : 'BOT'),
+                type: human
+                    ? (clean.peerId === NetworkAdapter.peerId ? 'LOCAL' : 'REMOTE')
+                    : (clean.type === 'OPEN' || clean.active === false ? 'OPEN' : 'BOT'),
                 peerId: clean.peerId,
                 charIdx: clean.charIdx,
                 team: clean.team,
                 tag: clean.tag,
-                ready: true
+                ready: true,
+                active: human ? true : (clean.type !== 'OPEN' && clean.active !== false)
             };
         });
     }

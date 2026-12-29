@@ -4,6 +4,7 @@
 function updateHUD() {
     const p = Match.localPlayer;
     if (!p) return;
+    if (!p.ammo) return;
 
     const wDef = WEAPONS[p.activeWeapon] || WEAPONS.s9;
     const st = p.ammo[p.activeWeapon] || { mag: 0, reserve: 0 };

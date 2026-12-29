@@ -11,6 +11,7 @@ const LocalInput = {
     usingVirtualLock: false,
     nativeLockBlocked: false,
     escCooldownUntil: 0,
+    lockClickGuardUntil: 0,
     edgeTurn: 0
 };
 
@@ -35,48 +36,73 @@ function updatePointerLockUI() {
         frame.classList.remove('pointer-locked');
         prompt.classList.remove('hidden');
         title.textContent = Date.now() < LocalInput.escCooldownUntil
-            ? 'ESC COOLDOWN — CLICK AGAIN TO LOCK'
-            : 'CLICK ARENA TO LOCK MOUSE';
-        pill.textContent = 'MOUSE: UNLOCKED (CLICK ARENA)';
+            ? 'ESC COOLDOWN — CLICK TO LOCK MOUSE'
+            : 'CLICK TO LOCK MOUSE';
+        pill.textContent = 'MOUSE: UNLOCKED (CLICK TO LOCK)';
         pill.className = 'hidden sm:inline-block text-[11px] px-2 py-0.5 rounded bg-slate-800 text-amber-300 border border-amber-600/50';
     }
 }
 
+function nativePointerLocked() {
+    return !!(renderer && renderer.domElement && document.pointerLockElement === renderer.domElement);
+}
+
+function enableVirtualLock() {
+    LocalInput.usingVirtualLock = true;
+    LocalInput.pointerCaptured = Match.state === 'PLAYING';
+    LocalInput.lockClickGuardUntil = Date.now() + 220;
+    updatePointerLockUI();
+}
+
 function engagePointerLock() {
-    if (Match.state !== 'PLAYING' || LocalInput.pointerCaptured) return;
+    if (Match.state !== 'PLAYING') return;
+    if (nativePointerLocked()) {
+        LocalInput.usingVirtualLock = false;
+        LocalInput.pointerCaptured = true;
+        updatePointerLockUI();
+        return;
+    }
+    if (LocalInput.usingVirtualLock && LocalInput.pointerCaptured) return;
+
     window.focus();
     const canvas = renderer && renderer.domElement;
     if (!canvas) return;
 
     if (!LocalInput.nativeLockBlocked && canvas.requestPointerLock) {
         try {
-            const p = canvas.requestPointerLock();
-            if (p && typeof p.then === 'function') {
-                p.then(() => {
-                    LocalInput.usingVirtualLock = false;
-                    LocalInput.pointerCaptured = true;
+            const pending = canvas.requestPointerLock();
+            if (pending && typeof pending.then === 'function') {
+                pending.then(() => {
+                    if (nativePointerLocked()) {
+                        LocalInput.usingVirtualLock = false;
+                        LocalInput.pointerCaptured = true;
+                    }
                     updatePointerLockUI();
                 }).catch((err) => {
                     if (err && err.name === 'SecurityError') {
                         LocalInput.nativeLockBlocked = true;
-                        LocalInput.usingVirtualLock = true;
-                        LocalInput.pointerCaptured = true;
-                    } else {
-                        LocalInput.escCooldownUntil = Date.now() + 900;
-                        LocalInput.pointerCaptured = false;
+                        enableVirtualLock();
+                        return;
                     }
+                    LocalInput.pointerCaptured = false;
+                    LocalInput.usingVirtualLock = false;
                     updatePointerLockUI();
                 });
+            }
+            return;
+        } catch (err) {
+            if (err && err.name === 'SecurityError') {
+                LocalInput.nativeLockBlocked = true;
+            } else {
+                LocalInput.pointerCaptured = false;
+                updatePointerLockUI();
                 return;
             }
-        } catch (e) {
-            LocalInput.nativeLockBlocked = true;
         }
     }
 
-    LocalInput.usingVirtualLock = true;
-    LocalInput.pointerCaptured = true;
-    updatePointerLockUI();
+    if (LocalInput.nativeLockBlocked || !canvas.requestPointerLock) enableVirtualLock();
+    else updatePointerLockUI();
 }
 
 function releasePointerLock() {
@@ -84,6 +110,7 @@ function releasePointerLock() {
     LocalInput.usingVirtualLock = false;
     LocalInput.mouseDown = false;
     LocalInput.freeAim = false;
+    LocalInput.lockClickGuardUntil = 0;
     setFreeAimCrosshair(false);
     LocalInput.edgeTurn = 0;
     document.getElementById('edge-turn-left').classList.add('hidden');
@@ -97,9 +124,12 @@ function releasePointerLock() {
 function setupInputListeners() {
     document.addEventListener('pointerlockchange', () => {
         if (LocalInput.usingVirtualLock) return;
-        const locked = (document.pointerLockElement === (renderer && renderer.domElement));
+        const locked = nativePointerLocked();
         LocalInput.pointerCaptured = locked;
-        if (!locked) {
+        if (locked) {
+            LocalInput.usingVirtualLock = false;
+            LocalInput.lockClickGuardUntil = Date.now() + 220;
+        } else {
             LocalInput.mouseDown = false;
             LocalInput.freeAim = false;
             setFreeAimCrosshair(false);
@@ -109,9 +139,8 @@ function setupInputListeners() {
 
     document.addEventListener('pointerlockerror', () => {
         if (LocalInput.usingVirtualLock) return;
-        LocalInput.nativeLockBlocked = true;
-        LocalInput.usingVirtualLock = true;
-        LocalInput.pointerCaptured = (Match.state === 'PLAYING');
+        LocalInput.pointerCaptured = false;
+        LocalInput.usingVirtualLock = false;
         updatePointerLockUI();
     });
 
@@ -121,12 +150,15 @@ function setupInputListeners() {
         if (e.target.closest('button')) return;
         SoundFX.init();
         if (!LocalInput.pointerCaptured) {
+            e.preventDefault();
             engagePointerLock();
+            LocalInput.lockClickGuardUntil = Date.now() + 220;
         }
     });
 
     frame.addEventListener('mousedown', (e) => {
         if (Match.state !== 'PLAYING' || !LocalInput.pointerCaptured) return;
+        if (Date.now() < LocalInput.lockClickGuardUntil) return;
         if (e.target.closest('button')) return;
         if (e.button === 0) {
             LocalInput.mouseDown = true;
@@ -188,6 +220,7 @@ function setupInputListeners() {
             if (Match.state === 'PAUSED' || Match.watchOpen) {
                 toggleWatchMenu();
             } else if (LocalInput.pointerCaptured) {
+                LocalInput.escCooldownUntil = Date.now() + 900;
                 releasePointerLock();
             }
             return;

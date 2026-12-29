@@ -143,7 +143,7 @@ function updateBots(dt) {
 
         if (move.lengthSq() > 0.01) {
             move.normalize();
-            const botSpeed = LobbyConfig.botSkill === 0 ? 3.2 : (LobbyConfig.botSkill === 1 ? 3.9 : 4.5);
+            const botSpeed = LobbyConfig.botSkill === 0 ? 3.05 : (LobbyConfig.botSkill === 1 ? 3.7 : 4.35);
             bot.pos.addScaledVector(move, botSpeed * dt);
             bot.walkCycle += 9.5 * dt;
         }
@@ -160,20 +160,36 @@ function updateBots(dt) {
         const floorY = getArenaFloorHeight(bot.pos.x, bot.pos.z, bot.pos.y + 0.5);
         bot.pos.y = THREE.MathUtils.lerp(bot.pos.y, floorY, Math.min(1, dt * 10));
 
-        // Shoot if enemy is in sightline
-        if (target && horizDist < 28 && Math.abs(diff) < 0.35) {
-            const origin = new THREE.Vector3(bot.pos.x, bot.pos.y + 1.5, bot.pos.z);
-            const aimPt = new THREE.Vector3(target.pos.x, target.pos.y + (target.isCrouching ? 0.85 : 1.3), target.pos.z);
-            const dir = aimPt.sub(origin).normalize();
-            const losRay = new THREE.Raycaster(origin, dir, 0.2, horizDist - 0.5);
-            const blocked = losRay.intersectObjects(arenaGroup.children, true).some(h => h.object.userData.blocksShots !== false);
-            if (!blocked) {
-                bot.aiReactTimer -= dt;
-                if (bot.aiReactTimer <= 0) {
-                    fireCombatantWeapon(bot, dir);
-                    bot.aiReactTimer = LobbyConfig.botSkill === 0 ? 0.55 : (LobbyConfig.botSkill === 1 ? 0.28 : 0.14);
+        // Shoot if the enemy, not a pickup goal, is in sight
+        if (target) {
+            const origin = new THREE.Vector3(bot.pos.x, bot.pos.y + (bot.eyeHeight || 1.62), bot.pos.z);
+            const torsoY = target.pos.y + (target.isCrouching ? 0.76 : 1.16);
+            const aimPt = new THREE.Vector3(target.pos.x, torsoY, target.pos.z);
+            const toEnemy = aimPt.clone().sub(origin);
+            const enemyDist = toEnemy.length();
+            const dir = toEnemy.normalize();
+            const facing = Math.abs(angleDelta(bot.yaw, Math.atan2(-(target.pos.x - bot.pos.x), -(target.pos.z - bot.pos.z))));
+            if (bot.aiTargetId !== target.id) {
+                bot.aiTargetId = target.id;
+                bot.aiAcquireTimer = botFirstShotDelay();
+            }
+            if (enemyDist < 28 && facing < 0.38) {
+                const losRay = new THREE.Raycaster(origin, dir, 0.2, Math.max(0.2, enemyDist - 0.35));
+                const blocked = losRay.intersectObjects(arenaGroup.children, true).some(h => h.object.userData.blocksShots !== false);
+                if (!blocked) {
+                    bot.aiAcquireTimer -= dt;
+                    bot.aiReactTimer -= dt;
+                    if (bot.aiAcquireTimer <= 0 && bot.aiReactTimer <= 0) {
+                        fireCombatantWeapon(bot, dir);
+                        bot.aiReactTimer = botShotInterval();
+                    }
+                } else {
+                    bot.aiAcquireTimer = Math.max(bot.aiAcquireTimer, botFirstShotDelay() * 0.45);
                 }
             }
+        } else {
+            bot.aiTargetId = null;
+            bot.aiAcquireTimer = botFirstShotDelay();
         }
 
         // Animate 3D N64 Character Mesh

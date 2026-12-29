@@ -9,17 +9,19 @@ function renderLobbySlots() {
         const teamColor = s.team === 'GOLD' ? 'text-amber-300 border-amber-500/60 bg-amber-950/60' : 'text-red-300 border-red-500/60 bg-red-950/60';
         const linkState = slotLinkLabel(s);
         const displayName = escapeHtml(slotDisplayName(s));
+        const typeClass = s.type === 'LOCAL' ? 'text-emerald-400' : (s.type === 'REMOTE' ? 'text-sky-300' : 'text-stone-400');
+        const seatButtons = s.type === 'OPEN' ? '' : `
+                    <button data-cycle-char="${idx}" class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-600 text-[10px] text-amber-200 cursor-pointer">SKIN</button>
+                    ${isTeamMode ? `<button data-cycle-team="${idx}" class="px-2 py-0.5 rounded border text-[10px] font-bold cursor-pointer ${teamColor}">${escapeHtml(s.team === 'RED' ? 'RED' : 'GOLD')}</button>` : ''}`;
         return `
             <div class="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded bg-black/55 border ${s.type === 'LOCAL' ? 'border-emerald-500/60' : (s.type === 'REMOTE' ? 'border-sky-500/60' : 'border-slate-700')}">
                 <div class="flex items-center gap-2">
                     <span class="w-3 h-3 rounded-sm inline-block border border-white/40" style="background:#${ch.suit.toString(16).padStart(6, '0')}"></span>
                     <div>
-                        <div class="font-bold text-stone-100 leading-tight">${displayName} <span class="text-[10px] ${s.type === 'LOCAL' ? 'text-emerald-400' : (s.type === 'REMOTE' ? 'text-sky-300' : 'text-stone-400')}">[${s.type}${linkState}]</span></div>
+                        <div class="font-bold text-stone-100 leading-tight">${displayName} <span class="text-[10px] ${typeClass}">[${s.type}${linkState}]</span></div>
                     </div>
                 </div>
-                <div class="flex items-center gap-1">
-                    <button data-cycle-char="${idx}" class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-600 text-[10px] text-amber-200 cursor-pointer">SKIN</button>
-                    ${isTeamMode ? `<button data-cycle-team="${idx}" class="px-2 py-0.5 rounded border text-[10px] font-bold cursor-pointer ${teamColor}">${escapeHtml(s.team === 'RED' ? 'RED' : 'GOLD')}</button>` : ''}
+                <div class="flex items-center gap-1">${seatButtons}
                 </div>
             </div>
         `;
@@ -58,6 +60,11 @@ function refreshHostedLobbyControls() {
     const guest = isHostedMatch() && !isHost();
     if (startBtn) startBtn.disabled = guest;
     if (rematchBtn) rematchBtn.disabled = guest;
+    const fillBtn = document.getElementById('lobby-bot-fill');
+    if (fillBtn) {
+        fillBtn.classList.toggle('hidden', humanSlotCount() < 2);
+        fillBtn.textContent = LobbyConfig.botFill === 'fill' ? 'BOTS: FILL ALL' : 'BOTS: BALANCE ONLY';
+    }
     const lobbyReturn = document.getElementById('btn-lobby-return');
     const watchLobby = document.getElementById('btn-watch-lobby');
     const backLobby = document.getElementById('btn-back-lobby');
@@ -98,7 +105,13 @@ function syncLobbyControlsFromConfig() {
         paintballBtn.classList.toggle('text-amber-300', LobbyConfig.paintballMode);
     }
     const skillBtn = document.getElementById('lobby-bot-skill');
-    if (skillBtn) skillBtn.textContent = `AI: ${['OPERATIVE', '00-AGENT', '00-STONKS'][LobbyConfig.botSkill] || '00-AGENT'}`;
+    if (skillBtn) skillBtn.textContent = `AI: ${['OPERATIVE', '00-AGENT', '00-STONKS'][LobbyConfig.botSkill] || 'OPERATIVE'}`;
+    const fillBtn = document.getElementById('lobby-bot-fill');
+    if (fillBtn) {
+        const showFill = humanSlotCount() >= 2;
+        fillBtn.classList.toggle('hidden', !showFill);
+        fillBtn.textContent = LobbyConfig.botFill === 'fill' ? 'BOTS: FILL ALL' : 'BOTS: BALANCE ONLY';
+    }
     const tagInput = document.getElementById('input-player-tag');
     if (tagInput && document.activeElement !== tagInput) tagInput.value = LobbyConfig.localTag || '';
     if (typeof fillWatchOptions === 'function') fillWatchOptions();
@@ -147,7 +160,6 @@ function requestLaunchMatch() {
             renderLobbySlots();
             return;
         }
-        fillEmptySlotsAsBots();
         applyLocalSlotPerspective();
         Match.roundId = (Match.roundId || 0) + 1;
         launchMatch(true);
@@ -166,7 +178,10 @@ function requestLaunchMatch() {
 }
 
 function launchMatch(fromHosted) {
-    if (!(fromHosted && isHostedMatch() && !isHost())) resolveMatchSetup();
+    if (!(fromHosted && isHostedMatch() && !isHost())) {
+        resolveMatchSetup();
+        buildRoundRoster();
+    }
     resetNetSyncRound();
     Match.winnerText = null;
     Match.deferVictory = false;
@@ -185,25 +200,20 @@ function launchMatch(fromHosted) {
     Match.teamScores = { GOLD: 0, RED: 0 };
     Match.aureateCarrierId = null;
     Match.watchOpen = false;
-    fillEmptySlotsAsBots();
     applyLocalSlotPerspective();
-    Match.entities = LobbyConfig.slots.map((slot, i) => createCombatant(slot, i));
-    Match.localPlayer = Match.entities[NetworkAdapter.localSlotIndex] || Match.entities.find(e => e.isLocal);
+    Match.entities = activeCombatSlots().map(({ slot, idx }) => createCombatant(slot, idx));
+    Match.localPlayer = Match.entities.find(e => e.isLocal)
+        || Match.entities.find(e => e.slotIndex === NetworkAdapter.localSlotIndex)
+        || null;
     Match.entities.forEach(respawnEntity);
 
-    const modeTitles = {
-        squad_versus: '2V2 SQUAD CO-OP VERSUS',
-        coop_survival: 'CO-OP SYNDICATE WAVES',
-        ffa: 'FREE-FOR-ALL DEATHMATCH',
-        aureate_gun: 'MAN WITH THE AUREATE GUN',
-        live_twice: 'YOU ONLY LIVE TWICE'
-    };
     const surpriseBits = [];
     if (LobbyConfig.modeChoice === 'surprise') surpriseBits.push('SURPRISE MODE');
     if (LobbyConfig.loadoutChoice === 'surprise') surpriseBits.push('SURPRISE LOADOUT');
+    const modeTitle = matchupTitle();
     document.getElementById('hud-mode-title').textContent = surpriseBits.length
-        ? `${modeTitles[LobbyConfig.mode]} // ${surpriseBits.join(' + ')}`
-        : modeTitles[LobbyConfig.mode];
+        ? `${modeTitle} // ${surpriseBits.join(' + ')}`
+        : modeTitle;
     document.getElementById('hud-timer').textContent = LobbyConfig.mode === 'coop_survival'
         ? `TARGET: ${LobbyConfig.scoreLimit * 2}`
         : (LobbyConfig.mode === 'live_twice' ? '2 LIVES' : `FIRST TO ${LobbyConfig.scoreLimit}`);
@@ -241,6 +251,7 @@ function returnToRoomLobby(fromNet) {
     document.getElementById('crimson-wipe').classList.remove('active');
     document.getElementById('lobby-screen').classList.remove('hidden');
     restoreLobbyChoices();
+    refreshEmptySlotTypes();
     syncLobbyControlsFromConfig();
     if (fromNet !== true && isHostedMatch() && isHost()) {
         NetworkAdapter.setRoomMatchState(false);
@@ -274,10 +285,12 @@ function takeOverDepartedGuest(peerId, slotHint) {
         if (slot.type === 'LOCAL') return;
         if (slot.peerId === peerId || slot.idx === slotIndex) {
             slot.peerId = null;
-            slot.type = 'BOT';
+            slot.type = Match.state === 'LOBBY' ? emptyLobbySlotType() : 'BOT';
             slot.tag = '';
+            slot.active = slot.type === 'BOT';
         }
     });
+    if (Match.state === 'LOBBY') refreshEmptySlotTypes();
 }
 
 function bindUIControls() {
@@ -318,6 +331,7 @@ function bindUIControls() {
     NetworkAdapter.on('hosted', () => {
         applySessionTagToSlots();
         updateRoomCodeUI();
+        refreshEmptySlotTypes();
         renderLobbySlots();
         refreshHostedLobbyControls();
         setLobbyStatus(`HOSTED ROOM ${NetworkAdapter.roomCode} // SHARE THE CODE // EMPTY SLOTS BECOME BOTS`);
@@ -334,22 +348,35 @@ function bindUIControls() {
     });
     NetworkAdapter.on('peer_joined', (msg) => {
         renderLobbySlots();
-        if (isHost()) setLobbyStatus(`OPERATIVE JOINED SLOT ${msg.slot + 1} // CONNECTING // ${humanSlotCount()} HUMANS IN ROOM`);
+        if (isHost()) {
+            refreshEmptySlotTypes();
+            renderLobbySlots();
+            setLobbyStatus(`OPERATIVE JOINED SLOT ${msg.slot + 1} // CONNECTING // ${humanSlotCount()} HUMANS IN ROOM`);
+        }
     });
     NetworkAdapter.on('channel_open', () => {
         renderLobbySlots();
         if (isHostedMatch() && !isHost() && Match.state === 'LOBBY') sendLocalSlotUpdate();
         if (isHost() && Match.state === 'LOBBY' && NetworkAdapter.hostedHumansReady()) {
-            setLobbyStatus(`ROOM ${NetworkAdapter.roomCode} READY // ${humanSlotCount()} HUMANS // EMPTY SLOTS BECOME BOTS`);
+            const fillNote = humanSlotCount() >= 2 && LobbyConfig.botFill !== 'fill'
+                ? 'BALANCE ONLY // BOTS ONLY IF A TEAM NEEDS ONE'
+                : 'EMPTY SLOTS BECOME BOTS';
+            setLobbyStatus(`ROOM ${NetworkAdapter.roomCode} READY // ${humanSlotCount()} HUMANS // ${fillNote}`);
         }
     });
     NetworkAdapter.on('peer_left', (msg) => {
         takeOverDepartedGuest(msg.peerId, msg.slot);
         renderLobbySlots();
         if (isHost()) {
-            setLobbyStatus(Match.state === 'LOBBY'
-                ? `OPERATIVE LEFT SLOT ${(msg.slot || 0) + 1} // BOT TAKES THE SEAT AT LAUNCH`
-                : `OPERATIVE LEFT // BOT TAKES OVER THE SEAT`);
+            const lobbyLeave = Match.state === 'LOBBY';
+            const seatNote = lobbyLeave
+                ? (humanSlotCount() >= 2 && LobbyConfig.botFill !== 'fill'
+                    ? 'SEAT OPEN'
+                    : 'BOT TAKES THE SEAT AT LAUNCH')
+                : 'BOT TAKES OVER THE SEAT';
+            setLobbyStatus(lobbyLeave
+                ? `OPERATIVE LEFT SLOT ${(msg.slot || 0) + 1} // ${seatNote}`
+                : `OPERATIVE LEFT // ${seatNote}`);
         }
     });
     NetworkAdapter.on('peer_gone', (msg) => {
@@ -495,6 +522,19 @@ function bindUIControls() {
         e.currentTarget.textContent = `AI: ${skillNames[LobbyConfig.botSkill]}`;
         if (isHost()) NetworkAdapter.broadcastLobby();
     });
+
+    const fillBtn = document.getElementById('lobby-bot-fill');
+    if (fillBtn) {
+        fillBtn.addEventListener('click', () => {
+            if (isHostedMatch() && !isHost()) return;
+            if (humanSlotCount() < 2) return;
+            LobbyConfig.botFill = LobbyConfig.botFill === 'fill' ? 'balance' : 'fill';
+            refreshEmptySlotTypes();
+            syncLobbyControlsFromConfig();
+            renderLobbySlots();
+            if (isHost()) NetworkAdapter.broadcastLobby();
+        });
+    }
 
     // Launch, Watch & Debrief Buttons
     document.getElementById('btn-respawn').addEventListener('click', (e) => {

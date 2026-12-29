@@ -40,6 +40,24 @@ function switchLocalWeapon(slotNum) {
     if (isHostedMatch() && !isHost()) noteLocalEdge('weapon', slotNum);
 }
 
+function botSpreadMultiplier() {
+    if (LobbyConfig.botSkill === 0) return 4.6;
+    if (LobbyConfig.botSkill === 2) return 1.35;
+    return 2.5;
+}
+
+function botFirstShotDelay() {
+    if (LobbyConfig.botSkill === 0) return 0.88;
+    if (LobbyConfig.botSkill === 2) return 0.22;
+    return 0.48;
+}
+
+function botShotInterval() {
+    if (LobbyConfig.botSkill === 0) return 0.74;
+    if (LobbyConfig.botSkill === 2) return 0.16;
+    return 0.36;
+}
+
 function fireCombatantWeapon(shooter, aimDir) {
     if (shooter.dead || shooter.fireCooldown > 0 || shooter.reloadTimer > 0) return;
     const wDef = WEAPONS[shooter.activeWeapon];
@@ -65,7 +83,7 @@ function fireCombatantWeapon(shooter, aimDir) {
     let spread = wDef.spread;
     if (shooter.isCrouching) spread *= 0.62;
     if ((shooter.isLocal && LocalInput.freeAim) || shooter.freeAiming) spread *= 0.55;
-    if (shooter.isBot) spread *= (LobbyConfig.botSkill === 0 ? 3.2 : (LobbyConfig.botSkill === 1 ? 1.9 : 1.1));
+    if (shooter.isBot) spread *= botSpreadMultiplier();
 
     const origin = new THREE.Vector3(shooter.pos.x, shooter.pos.y + shooter.eyeHeight, shooter.pos.z);
 

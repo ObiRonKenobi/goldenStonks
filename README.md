@@ -50,6 +50,8 @@ The Aureate Gun is a fifth arena weapon. It appears only in Man With Aureate Gun
 | Tab or P | Scoreboard / pause |
 | Esc | Release mouse |
 
+On launch or rematch the game tries to lock the mouse. Browsers may still require one click, especially for a guest whose round starts from the host. That click locks the mouse and does not fire. If lock fails, click the arena to retry.
+
 Mines arm after a short delay. Only an enemy of the mine owner can trigger a mine, by walking onto it or shooting it. The owner and teammates do not set it off. Once an enemy triggers it, the blast damages everyone in range, including teammates.
 
 When a human is eliminated, a 10 second timer starts. Press Space or click Respawn Now to return early. If nobody chooses, the game respawns that player automatically so a dead player cannot sit out the fight.
@@ -58,7 +60,7 @@ When a human is eliminated, a 10 second timer starts. Press Space or click Respa
 
 Solo play against bots works with no signaling server.
 
-A player can Host a lobby and share a code. Others Join that code. Up to 4 humans can sit in a room. Empty slots fill with bots when the host launches. Each human can type a session player tag in the lobby. Other players see that tag on the roster, scoreboard, and debrief. Tags are not accounts and last only for the current browser session. A blank tag falls back to the character name. Bots keep their character names. Game traffic is peer-to-peer over WebRTC data channels. A tiny signaling websocket only helps browsers find each other.
+A player can Host a lobby and share a code. Up to 4 humans can sit in a room. Solo play still fills empty slots with bots. With two or more humans, the host can choose **Bots: Balance Only** (default) or **Bots: Fill All**. Balance Only keeps every human and adds a bot only when a squad round would otherwise be uneven: two humans play 1v1, three humans play 2v2 with one bot teammate, and four humans play 2v2 with no bots. Free-for-all, Aureate Gun, You Only Live Twice, and co-op add no AI teammates in Balance Only. Surprise rematches rebuild that roster after the mode is chosen, so a 2v2 round can be followed by a humans-only free-for-all. Each human can type a session player tag in the lobby. Other players see that tag on the roster, scoreboard, and debrief. Tags are not accounts and last only for the current browser session. A blank tag falls back to the character name. Bots keep their character names. Game traffic is peer-to-peer over WebRTC data channels. A tiny signaling websocket only helps browsers find each other.
 
 If the signaling websocket drops after players are connected, the live match continues over WebRTC. Connected players can finish and rematch. New players need a newly hosted room. The client sends `{ "type": "ping" }` every 25 seconds; `/signal` should answer `{ "type": "pong" }`.
 
@@ -114,6 +116,21 @@ These checks were run against the local static server and `tools/signal-stub.mjs
 - Malformed host snapshots did not crash the guest or render injected markup.
 - Solo lobbies show `SOLO` until a room is actually hosted.
 
+Playtest checks for this roster and bot pass:
+
+```text
+npm run test:roster
+npm run test:bot-aim
+```
+
+Manual checks:
+
+- Solo launch still fills three bots and defaults AI to Operative.
+- Two humans, Balance Only, squad: 1v1 and no bots. Fill All restores 2v2.
+- Three humans, Surprise: a squad round is 2v2 with one bot; the next free-for-all has only the three humans; a later squad round adds the bot again.
+- Host Start / Rematch tries to lock the mouse. Guest launch shows Click to lock mouse if the browser blocks automatic capture. Esc releases. The lock click does not fire.
+- Standing and crouching players should take fewer bot headshots than the old 00-Agent default.
+
 Still owned by the website workspace: HTTPS hosting, production `/health`, same-origin `wss://<host>/signal`, and a real match plus rematch from two different networks. Local tests do not prove internet connectivity. TURN is not included.
 
 Website signaling and hosting requirements:
@@ -140,6 +157,8 @@ js/game/              match state, combat, player, bots, world systems
 js/ui/                HUD and lobby
 js/main.js            startup and animation loop
 tools/signal-stub.mjs local signaling stub for smoke tests
+tools/roster-test.mjs  roster and Surprise rematch checks
+tools/bot-aim-test.mjs bot aim height checks
 ```
 
 The scripts share global variables and load in the order listed in `index.html`, so add new files there too.

@@ -20,7 +20,7 @@
                 ROOM: ------
             </span>
             <span id="lock-indicator" class="hidden sm:inline-block text-[11px] px-2 py-0.5 rounded bg-slate-800 text-amber-300 border border-amber-600/50">
-                MOUSE: UNLOCKED (CLICK ARENA)
+                MOUSE: UNLOCKED (CLICK TO LOCK)
             </span>
         </div>
         <div class="flex items-center gap-1.5">
@@ -96,7 +96,7 @@
             <!-- Click-to-Lock / ESC-to-Release Pointer Banner -->
             <div id="pointer-lock-prompt" class="absolute left-1/2 top-14 -translate-x-1/2 bg-black/85 border border-emerald-400/80 px-4 py-1.5 rounded shadow-[0_0_18px_rgba(16,185,129,0.35)] text-center">
                 <div id="pointer-lock-title" class="n64-font text-lg sm:text-2xl text-emerald-300 tracking-wider leading-none">
-                    CLICK ARENA TO LOCK MOUSE
+                    CLICK TO LOCK MOUSE
                 </div>
                 <div class="text-[10px] text-amber-300/90 tracking-widest mt-0.5">
                     PRESS [ESC] ANYTIME TO RELEASE POINTER
@@ -299,7 +299,10 @@
                     <div>
                         <div class="flex items-center justify-between mb-1.5">
                             <span class="text-amber-300 font-bold uppercase">Room Operative Roster (4 Slots)</span>
-                            <span id="lobby-bot-skill" class="text-[11px] text-emerald-300 cursor-pointer underline">AI: 00-AGENT</span>
+                            <span class="flex items-center gap-2">
+                                <span id="lobby-bot-fill" class="hidden text-[11px] text-emerald-300 cursor-pointer underline">BOTS: BALANCE ONLY</span>
+                                <span id="lobby-bot-skill" class="text-[11px] text-emerald-300 cursor-pointer underline">AI: OPERATIVE</span>
+                            </span>
                         </div>
                         <label class="block mb-2">
                             <span class="text-[10px] text-amber-300 font-bold uppercase">Your Player Tag</span>

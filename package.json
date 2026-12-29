@@ -3,7 +3,9 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "signal": "node tools/signal-stub.mjs"
+    "signal": "node tools/signal-stub.mjs",
+    "test:roster": "node tools/roster-test.mjs",
+    "test:bot-aim": "node tools/bot-aim-test.mjs"
   },
   "dependencies": {
     "ws": "^8.18.0"
