@@ -6,6 +6,8 @@ const STUN_SERVERS = [
     { urls: 'stun:stun.l.google.com:19302' }
 ];
 const PEER_DISCONNECT_GRACE_MS = 2500;
+const SIGNAL_PING_MS = 25000;
+const PEER_CLOSE_FLUSH_MS = 80;
 
 const NetworkAdapter = {
     mode: 'LOCAL_SIMULATION',
@@ -19,6 +21,8 @@ const NetworkAdapter = {
     eventListeners: {},
     connecting: null,
     hostLeftHandled: false,
+    signalingLost: false,
+    pingTimer: null,
 
     generateRoomCode() {
         const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -37,6 +41,20 @@ const NetworkAdapter = {
             return override || 'ws://127.0.0.1:8787';
         }
         return signalUrl;
+    },
+
+    startSignalPing() {
+        this.stopSignalPing();
+        this.pingTimer = setInterval(() => {
+            this.sendSignal({ type: 'ping' });
+        }, SIGNAL_PING_MS);
+    },
+
+    stopSignalPing() {
+        if (this.pingTimer) {
+            clearInterval(this.pingTimer);
+            this.pingTimer = null;
+        }
     },
 
     connect() {
@@ -67,6 +85,8 @@ const NetworkAdapter = {
                 clearTimeout(timer);
                 this.socket = ws;
                 this.connecting = null;
+                this.signalingLost = false;
+                this.startSignalPing();
                 resolve();
             };
             ws.onerror = () => {
@@ -81,6 +101,7 @@ const NetworkAdapter = {
             };
             ws.onclose = () => {
                 this.socket = null;
+                this.stopSignalPing();
                 if (this.mode === 'SIGNALING') this.onSignalClosed();
             };
         });
@@ -100,6 +121,7 @@ const NetworkAdapter = {
 
     async hostRoom() {
         this.hostLeftHandled = false;
+        this.signalingLost = false;
         await this.connect();
         this.generateRoomCode();
         this.sendSignal({ type: 'host', code: this.roomCode });
@@ -113,20 +135,40 @@ const NetworkAdapter = {
         }
         const roomCode = clean.includes('-') ? clean : `00-${clean.slice(0, 4)}`;
         this.hostLeftHandled = false;
+        this.signalingLost = false;
         await this.connect();
         this.sendSignal({ type: 'join', code: roomCode });
         return true;
     },
 
+    sendLeaveNotices() {
+        if (this.role === 'host') {
+            this.broadcastReliable({ t: NetMsg.HOST_LEFT });
+        } else if (this.role === 'guest' && this.hostPeerId) {
+            this.sendToHostReliable({ t: NetMsg.LEAVE });
+        }
+    },
+
     leaveRoom() {
+        this.sendLeaveNotices();
         this.sendSignal({ type: 'leave' });
-        this.teardownPeers();
+        const closing = Object.keys(this.peers).map(id => this.peers[id]);
+        this.peers = {};
+        setTimeout(() => {
+            closing.forEach(entry => {
+                if (entry.disconnectTimer) clearTimeout(entry.disconnectTimer);
+                if (entry.connectTimer) clearTimeout(entry.connectTimer);
+                try { entry.pc.close(); } catch (e) {}
+            });
+        }, PEER_CLOSE_FLUSH_MS);
         this.mode = 'LOCAL_SIMULATION';
         this.role = null;
         this.peerId = null;
         this.hostPeerId = null;
         this.localSlotIndex = 0;
         this.hostLeftHandled = false;
+        this.signalingLost = false;
+        this.roomCode = '';
         this.resetSoloSlots();
         this.emit('left_room', {});
     },
@@ -141,8 +183,13 @@ const NetworkAdapter = {
         applySessionTagToSlots();
     },
 
+    hasLivePeerChannels() {
+        return Object.keys(this.peers).some(id => this.peerChannelsReady(id));
+    },
+
     onSignalMessage(msg) {
         if (!msg || !msg.type) return;
+        if (msg.type === 'pong') return;
         if (msg.type === 'hosted') {
             this.mode = 'SIGNALING';
             this.role = 'host';
@@ -151,6 +198,7 @@ const NetworkAdapter = {
             this.localSlotIndex = 0;
             this.roomCode = msg.code;
             this.hostLeftHandled = false;
+            this.signalingLost = false;
             LobbyConfig.slots.forEach((slot, idx) => {
                 slot.idx = idx;
                 slot.peerId = idx === 0 ? this.peerId : null;
@@ -170,6 +218,7 @@ const NetworkAdapter = {
             this.localSlotIndex = msg.slot;
             this.roomCode = msg.code;
             this.hostLeftHandled = false;
+            this.signalingLost = false;
             this.emit('joined', msg);
             this.ensurePeer(msg.hostId, false);
             return;
@@ -194,6 +243,7 @@ const NetworkAdapter = {
             return;
         }
         if (msg.type === 'peer_left') {
+            if (this.peerChannelsReady(msg.peerId)) return;
             this.closePeer(msg.peerId);
             if (this.role === 'guest' && msg.peerId === this.hostPeerId) {
                 this.handleHostLeft();
@@ -221,6 +271,11 @@ const NetworkAdapter = {
     },
 
     onSignalClosed() {
+        if (this.hasLivePeerChannels()) {
+            this.signalingLost = true;
+            this.emit('signaling_lost', {});
+            return;
+        }
         if (this.role === 'guest') this.handleHostLeft();
         else if (this.role === 'host') {
             this.teardownPeers();
@@ -229,6 +284,8 @@ const NetworkAdapter = {
             this.peerId = null;
             this.hostPeerId = null;
             this.localSlotIndex = 0;
+            this.signalingLost = false;
+            this.roomCode = '';
             this.resetSoloSlots();
             this.emit('error', { reason: 'signaling_closed' });
             this.emit('host_signaling_lost', {});
@@ -245,8 +302,26 @@ const NetworkAdapter = {
         this.peerId = null;
         this.hostPeerId = null;
         this.localSlotIndex = 0;
+        this.signalingLost = false;
+        this.roomCode = '';
         this.resetSoloSlots();
         this.emit('host_left', {});
+    },
+
+    handleConnectFailed() {
+        if (this.hostLeftHandled) return;
+        this.hostLeftHandled = true;
+        this.sendSignal({ type: 'leave' });
+        this.teardownPeers();
+        this.mode = 'LOCAL_SIMULATION';
+        this.role = null;
+        this.peerId = null;
+        this.hostPeerId = null;
+        this.localSlotIndex = 0;
+        this.signalingLost = false;
+        this.roomCode = '';
+        this.resetSoloSlots();
+        this.emit('connect_failed', {});
     },
 
     peerChannelsReady(peerId) {
@@ -273,7 +348,8 @@ const NetworkAdapter = {
             pendingIce: [],
             remoteDescReady: false,
             disconnectTimer: null,
-            connectTimer: null
+            connectTimer: null,
+            wasReady: false
         };
         this.peers[peerId] = entry;
         entry.connectTimer = setTimeout(() => {
@@ -328,8 +404,12 @@ const NetworkAdapter = {
     },
 
     handlePeerGone(peerId) {
+        const entry = this.peers[peerId];
+        if (!entry) return;
+        const wasReady = !!entry.wasReady;
         if (this.role === 'guest' && peerId === this.hostPeerId) {
-            this.handleHostLeft();
+            if (!wasReady) this.handleConnectFailed();
+            else this.handleHostLeft();
             return;
         }
         if (this.role === 'host') {
@@ -342,6 +422,7 @@ const NetworkAdapter = {
         if (channel.label === 'reliable') entry.reliable = channel;
         if (channel.label === 'state') entry.unreliable = channel;
         channel.onopen = () => {
+            if (this.peerChannelsReady(entry.peerId)) entry.wasReady = true;
             if (this.role === 'host' && entry.reliable && entry.reliable.readyState === 'open') {
                 const live = typeof Match !== 'undefined' && (Match.state === 'PLAYING' || Match.state === 'DEBRIEF' || Match.state === 'PAUSED');
                 if (live) {
@@ -370,6 +451,10 @@ const NetworkAdapter = {
                 const msg = JSON.parse(ev.data);
                 this.emit('game_message', { from: entry.peerId, msg, channel: channel.label });
             } catch (e) {}
+        };
+        channel.onclose = () => {
+            if (!this.peers[entry.peerId]) return;
+            this.handlePeerGone(entry.peerId);
         };
     },
 
@@ -451,8 +536,8 @@ const NetworkAdapter = {
         if (!entry) return;
         if (entry.disconnectTimer) clearTimeout(entry.disconnectTimer);
         if (entry.connectTimer) clearTimeout(entry.connectTimer);
-        try { entry.pc.close(); } catch (e) {}
         delete this.peers[peerId];
+        try { entry.pc.close(); } catch (e) {}
     },
 
     teardownPeers() {

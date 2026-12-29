@@ -128,6 +128,11 @@ wss.on('connection', (ws) => {
             return;
         }
 
+        if (type === 'ping') {
+            send(ws, { type: 'pong' });
+            return;
+        }
+
         if (type === 'leave') {
             leaveRoom(ws);
         }

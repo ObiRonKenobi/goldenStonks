@@ -5,7 +5,7 @@ function updateHUD() {
     const p = Match.localPlayer;
     if (!p) return;
 
-    const wDef = WEAPONS[p.activeWeapon];
+    const wDef = WEAPONS[p.activeWeapon] || WEAPONS.s9;
     const st = p.ammo[p.activeWeapon] || { mag: 0, reserve: 0 };
 
     document.getElementById('hud-weapon-name').textContent = wDef.name;
@@ -27,23 +27,24 @@ function updateHUD() {
     const strip = document.getElementById('hud-score-strip');
     if (LobbyConfig.mode === 'squad_versus') {
         strip.innerHTML = `
-            <span class="px-2 py-0.5 rounded bg-amber-950/80 border border-amber-500/60 text-amber-300">MI-6 GOLD: ${Match.teamScores.GOLD}</span>
-            <span class="px-2 py-0.5 rounded bg-red-950/80 border border-red-500/60 text-red-300">SYNDICATE RED: ${Match.teamScores.RED}</span>
+            <span class="px-2 py-0.5 rounded bg-amber-950/80 border border-amber-500/60 text-amber-300">MI-6 GOLD: ${finiteNum(Match.teamScores.GOLD, 0)}</span>
+            <span class="px-2 py-0.5 rounded bg-red-950/80 border border-red-500/60 text-red-300">SYNDICATE RED: ${finiteNum(Match.teamScores.RED, 0)}</span>
         `;
     } else if (LobbyConfig.mode === 'coop_survival') {
         strip.innerHTML = `
-            <span class="px-2 py-0.5 rounded bg-emerald-950/80 border border-emerald-500/60 text-emerald-300">WAVE ${Math.max(1, Match.wave - 1)}</span>
-            <span class="px-2 py-0.5 rounded bg-amber-950/80 border border-amber-500/60 text-amber-300">SQUAD KILLS: ${Match.teamScores.GOLD}</span>
+            <span class="px-2 py-0.5 rounded bg-emerald-950/80 border border-emerald-500/60 text-emerald-300">WAVE ${Math.max(1, finiteNum(Match.wave, 1) - 1)}</span>
+            <span class="px-2 py-0.5 rounded bg-amber-950/80 border border-amber-500/60 text-amber-300">SQUAD KILLS: ${finiteNum(Match.teamScores.GOLD, 0)}</span>
         `;
     } else if (LobbyConfig.mode === 'live_twice') {
         const sorted = [...Match.entities].filter(e => !e.isWaveEnemy).sort((a, b) => b.lives - a.lives);
-        strip.innerHTML = sorted.slice(0, 4).map(e => `
-            <span class="px-1.5 py-0.5 rounded bg-black/65 border ${e.isLocal ? 'border-emerald-400 text-emerald-300' : 'border-slate-600 text-stone-300'}">${e.shortName}: ${e.lives} ${e.lives === 1 ? 'LIFE' : 'LIVES'}</span>
-        `).join('');
+        strip.innerHTML = sorted.slice(0, 4).map(e => {
+            const lives = Math.max(0, finiteNum(e.lives, 0));
+            return `<span class="px-1.5 py-0.5 rounded bg-black/65 border ${e.isLocal ? 'border-emerald-400 text-emerald-300' : 'border-slate-600 text-stone-300'}">${escapeHtml(e.shortName)}: ${lives} ${lives === 1 ? 'LIFE' : 'LIVES'}</span>`;
+        }).join('');
     } else {
         const sorted = [...Match.entities].sort((a, b) => b.kills - a.kills);
         strip.innerHTML = sorted.slice(0, 4).map(e => `
-            <span class="px-1.5 py-0.5 rounded bg-black/65 border ${e.isLocal ? 'border-emerald-400 text-emerald-300' : 'border-slate-600 text-stone-300'}">${e.shortName}: ${e.kills}</span>
+            <span class="px-1.5 py-0.5 rounded bg-black/65 border ${e.isLocal ? 'border-emerald-400 text-emerald-300' : 'border-slate-600 text-stone-300'}">${escapeHtml(e.shortName)}: ${Math.max(0, finiteNum(e.kills, 0))}</span>
         `).join('');
     }
 }
@@ -259,6 +260,7 @@ function checkMatchVictory() {
 function endMatchDebrief(winnerText, fromNet) {
     if (Match.state === 'DEBRIEF' && Match.winnerText === winnerText) return;
     Match.state = 'DEBRIEF';
+    if (typeof syncBackgroundTicker === 'function') syncBackgroundTicker();
     Match.winnerText = winnerText;
     Match.watchOpen = false;
     releasePointerLock();
@@ -279,7 +281,7 @@ function endMatchDebrief(winnerText, fromNet) {
     document.getElementById('debrief-table').innerHTML = operatives.map((e, i) => `
         <div class="flex items-center justify-between px-2 py-1 rounded ${e.isLocal ? 'bg-emerald-950/60 border border-emerald-500/50 text-emerald-200' : 'bg-slate-900/60 text-stone-200'}">
             <span>#${i + 1} ${escapeHtml(e.name)}</span>
-            <span>KILLS: <b>${e.kills}</b> &bull; DEATHS: <b>${e.deaths}</b> &bull; HS: <b>${e.headshots}</b>${LobbyConfig.mode === 'live_twice' ? ` &bull; LIVES: <b>${e.lives}</b>` : ''}</span>
+            <span>KILLS: <b>${Math.max(0, finiteNum(e.kills, 0))}</b> &bull; DEATHS: <b>${Math.max(0, finiteNum(e.deaths, 0))}</b> &bull; HS: <b>${Math.max(0, finiteNum(e.headshots, 0))}</b>${LobbyConfig.mode === 'live_twice' ? ` &bull; LIVES: <b>${Math.max(0, finiteNum(e.lives, 0))}</b>` : ''}</span>
         </div>
     `).join('');
 
@@ -288,9 +290,9 @@ function endMatchDebrief(winnerText, fromNet) {
     const lemming = [...operatives].sort((a, b) => b.deaths - a.deaths)[0] || mostLethal;
 
     document.getElementById('debrief-awards').innerHTML = `
-        <div><div class="text-amber-400 font-bold">MOST LETHAL</div><div class="text-stone-200">${mostLethal.shortName}</div></div>
-        <div><div class="text-emerald-400 font-bold">DEADLIEST SHOT</div><div class="text-stone-200">${bestShot.shortName}</div></div>
-        <div><div class="text-red-400 font-bold">LEMMING AWARD</div><div class="text-stone-200">${lemming.shortName}</div></div>
+        <div><div class="text-amber-400 font-bold">MOST LETHAL</div><div class="text-stone-200">${escapeHtml(mostLethal.shortName)}</div></div>
+        <div><div class="text-emerald-400 font-bold">DEADLIEST SHOT</div><div class="text-stone-200">${escapeHtml(bestShot.shortName)}</div></div>
+        <div><div class="text-red-400 font-bold">LEMMING AWARD</div><div class="text-stone-200">${escapeHtml(lemming.shortName)}</div></div>
     `;
 }
 
@@ -341,7 +343,7 @@ function fillWatchScoreboard() {
     document.getElementById('watch-scoreboard-rows').innerHTML = ops.map(e => `
         <div class="flex items-center justify-between px-3 py-1.5 rounded bg-emerald-950/50 border border-emerald-500/30">
             <span class="${e.isLocal ? 'text-amber-300 font-bold' : 'text-emerald-200'}">${escapeHtml(e.name)}</span>
-            <span>K: <b>${e.kills}</b> | D: <b>${e.deaths}</b> | HS: <b>${e.headshots}</b></span>
+            <span>K: <b>${Math.max(0, finiteNum(e.kills, 0))}</b> | D: <b>${Math.max(0, finiteNum(e.deaths, 0))}</b> | HS: <b>${Math.max(0, finiteNum(e.headshots, 0))}</b></span>
         </div>
     `).join('');
 }

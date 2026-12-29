@@ -64,6 +64,13 @@ function updateWorldSystems(dt) {
                         flashScreen(pk.isAureate ? 'rgba(255,215,0,0.28)' : 'rgba(52,211,153,0.18)');
                         showToast(`PICKED UP ${pk.label}`);
                         updateHUD();
+                    } else if (typeof emitHostEvent === 'function') {
+                        emitHostEvent({
+                            kind: 'pickup',
+                            entityId: ent.id,
+                            label: pk.label,
+                            aureate: !!pk.isAureate
+                        }, true);
                     }
                     break;
                 }

@@ -494,6 +494,7 @@ function tryToggleNearestDoor(ent) {
         best.isOpen = !best.isOpen;
         best.autoCloseTimer = best.isOpen ? 5.5 : 0;
         SoundFX.playDoor();
+        if (typeof emitHostEvent === 'function') emitHostEvent({ kind: 'door' }, true);
     }
 }
 

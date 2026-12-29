@@ -60,6 +60,8 @@ Solo play against bots works with no signaling server.
 
 A player can Host a lobby and share a code. Others Join that code. Up to 4 humans can sit in a room. Empty slots fill with bots when the host launches. Each human can type a session player tag in the lobby. Other players see that tag on the roster, scoreboard, and debrief. Tags are not accounts and last only for the current browser session. A blank tag falls back to the character name. Bots keep their character names. Game traffic is peer-to-peer over WebRTC data channels. A tiny signaling websocket only helps browsers find each other.
 
+If the signaling websocket drops after players are connected, the live match continues over WebRTC. Connected players can finish and rematch. New players need a newly hosted room. The client sends `{ "type": "ping" }` every 25 seconds; `/signal` should answer `{ "type": "pong" }`.
+
 The browser connects with same-origin URL math:
 
 ```javascript
@@ -79,8 +81,8 @@ Match model: host-authoritative with client prediction. If the host leaves, gues
 
 Signaling messages used by the game:
 
-- Client: `host`, `join`, `signal`, `leave`, and host-only `room_state` `{ matchInProgress }`
-- Server: `hosted`, `joined`, `peer_joined`, `peer_left`, `signal`, `error`
+- Client: `host`, `join`, `signal`, `leave`, `ping`, and host-only `room_state` `{ matchInProgress }`
+- Server: `hosted`, `joined`, `peer_joined`, `peer_left`, `signal`, `error`, `pong`
 - Join errors: `unknown_code`, `room_full`, `already_in_room`, `not_host`, `match_in_progress`
 
 If the website signaling server does not implement `room_state`, the host still rejects a late WebRTC peer with a reliable `match_busy` message and the guest leaves. Keep `/signal` compatible with that fallback.
@@ -105,8 +107,20 @@ These checks were run against the local static server and `tools/signal-stub.mjs
 - Mine splash damaged owner and teammate, awarded a kill only for the enemy, and License to Kill mines were lethal in range.
 - Invalid codes, late joins, fifth clients, guest leave/bot takeover, and host leave all recovered to a usable lobby.
 - Four independent browser clients entered and finished the same match.
+- Closing signaling mid-match left the connected players in the fight, and a rematch still launched.
+- Hiding the host tab for 60 seconds kept the guest match clock moving.
+- With about 150 ms of added channel delay, guest crouch held, weapon switches stuck, and walking did not rubber-band.
+- Guest clients received damage, explosion, door, slap, pickup, hit, and elimination feedback.
+- Malformed host snapshots did not crash the guest or render injected markup.
+- Solo lobbies show `SOLO` until a room is actually hosted.
 
 Still owned by the website workspace: HTTPS hosting, production `/health`, same-origin `wss://<host>/signal`, and a real match plus rematch from two different networks. Local tests do not prove internet connectivity. TURN is not included.
+
+Website signaling and hosting requirements:
+
+- `/signal` must accept WebSocket upgrades, answer `ping` with `pong`, and keep idle proxies open longer than 25 seconds.
+- Serve HTML and JavaScript with revalidation so players do not mix old and new versions.
+- Test a match and rematch from two different networks before announcing the game.
 
 ## Project layout
 
@@ -119,7 +133,7 @@ css/fonts/            local Share Tech Mono and VT323
 img/                  cover art and favicon
 js/vendor/three.min.js  Three.js r128
 js/config/            characters, weapons, match settings
-js/net/               room codes, signaling, WebRTC adapter
+js/net/               room codes, signaling, WebRTC adapter, hidden-tab ticker
 js/audio/             sound effects and music
 js/world/             textures, arena, character and weapon models
 js/game/              match state, combat, player, bots, world systems

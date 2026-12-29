@@ -5,16 +5,24 @@ const NetSync = {
     tick: 0,
     inputSeq: 0,
     actionSeq: 0,
+    eventSeq: 0,
     snapAccum: 0,
     snapshots: [],
     guestInputs: {},
     guestActions: {},
     lastInputSeq: {},
+    lastAppliedSeq: {},
     lastInputAt: {},
     pendingEdges: { jump: false, reload: false, mine: false, door: false, slap: false, weapon: 0, respawn: false, fire: false },
     bound: false,
     appliedLaunchRound: 0,
-    appliedEndRound: 0
+    appliedEndRound: 0,
+    localHistory: [],
+    pendingWeapon: null,
+    pendingWeaponAt: 0,
+    eventBatch: [],
+    seenEvents: {},
+    lastElimText: ''
 };
 
 function bindNetworkGameplay() {
@@ -30,8 +38,15 @@ function resetNetSyncRound() {
     NetSync.guestInputs = {};
     NetSync.guestActions = {};
     NetSync.lastInputSeq = {};
+    NetSync.lastAppliedSeq = {};
     NetSync.lastInputAt = {};
     NetSync.pendingEdges = { jump: false, reload: false, mine: false, door: false, slap: false, weapon: 0, respawn: false, fire: false };
+    NetSync.localHistory = [];
+    NetSync.pendingWeapon = null;
+    NetSync.pendingWeaponAt = 0;
+    NetSync.eventBatch = [];
+    NetSync.seenEvents = {};
+    NetSync.lastElimText = '';
     clearHeldLocalInput();
 }
 
@@ -40,6 +55,35 @@ function clearHeldLocalInput() {
     LocalInput.mouseDown = false;
     LocalInput.freeAim = false;
     LocalInput.edgeTurn = 0;
+}
+
+function notePendingWeapon(weaponId) {
+    if (!isHostedMatch() || isHost()) return;
+    NetSync.pendingWeapon = weaponId;
+    NetSync.pendingWeaponAt = performance.now();
+}
+
+function emitHostEvent(payload, reliable) {
+    if (!isHostedMatch() || !isHost() || !payload) return;
+    const event = Object.assign({ seq: ++NetSync.eventSeq }, payload);
+    if (reliable) {
+        NetworkAdapter.broadcastReliable({
+            t: NetMsg.EVENT,
+            roundId: Match.roundId,
+            events: [event]
+        });
+        return;
+    }
+    NetSync.eventBatch.push(event);
+}
+
+function flushHostEvents() {
+    if (!NetSync.eventBatch.length) return;
+    NetworkAdapter.broadcastUnreliable({
+        t: NetMsg.EVENT,
+        roundId: Match.roundId,
+        events: NetSync.eventBatch.splice(0, NetSync.eventBatch.length)
+    });
 }
 
 function handleGameMessage(from, msg) {
@@ -71,6 +115,15 @@ function handleGameMessage(from, msg) {
         NetworkAdapter.handleHostLeft();
         return;
     }
+    if (msg.t === NetMsg.LEAVE && NetworkAdapter.role === 'host') {
+        if (typeof takeOverDepartedGuest === 'function') takeOverDepartedGuest(from);
+        NetworkAdapter.closePeer(from);
+        return;
+    }
+    if (msg.t === NetMsg.EVENT && NetworkAdapter.role === 'guest') {
+        applyRemoteEvents(msg);
+        return;
+    }
     if (msg.t === NetMsg.INPUT && NetworkAdapter.role === 'host') {
         applyGuestInput(from, msg);
         return;
@@ -84,11 +137,12 @@ function handleGameMessage(from, msg) {
         return;
     }
     if (msg.t === NetMsg.SNAPSHOT && NetworkAdapter.role === 'guest') {
-        if (msg.roundId && Match.roundId && msg.roundId !== Match.roundId) return;
+        const snap = sanitizeSnapshot(msg);
+        if (snap.roundId && Match.roundId && snap.roundId !== Match.roundId) return;
         if (Match.state !== 'PLAYING') return;
-        NetSync.snapshots.push({ recv: performance.now(), data: msg });
+        NetSync.snapshots.push({ recv: performance.now(), data: snap });
         if (NetSync.snapshots.length > 12) NetSync.snapshots.shift();
-        applyGuestSnapshotWorld(msg);
+        applyGuestSnapshotWorld(snap);
     }
 }
 
@@ -114,7 +168,7 @@ function queueGuestAction(from, msg) {
 function applyGuestSlotUpdate(from, msg) {
     const slot = LobbyConfig.slots.find(s => s.peerId === from);
     if (!slot || Match.state !== 'LOBBY') return;
-    if (msg.charIdx != null) slot.charIdx = Math.max(0, Math.min(CHARACTERS.length - 1, Number(msg.charIdx) || 0));
+    if (msg.charIdx != null) slot.charIdx = clampCharIdx(msg.charIdx);
     if (msg.tag != null) slot.tag = sanitizePlayerTag(msg.tag);
     NetworkAdapter.broadcastLobby();
     renderLobbySlots();
@@ -136,25 +190,21 @@ function sendLocalSlotUpdate() {
     });
 }
 
+function applyRemoteSlots(slots) {
+    if (!Array.isArray(slots)) return;
+    slots.forEach((s, i) => {
+        if (i > 3) return;
+        LobbyConfig.slots[i] = sanitizeRemoteSlot(s, i);
+    });
+}
+
 function applyRemoteLobby(msg) {
     if (msg.roomCode) {
-        NetworkAdapter.roomCode = msg.roomCode;
+        NetworkAdapter.roomCode = String(msg.roomCode).slice(0, 12);
         updateRoomCodeUI();
     }
     applyLobbyConfigPayload(msg.config);
-    if (Array.isArray(msg.slots)) {
-        msg.slots.forEach((s, i) => {
-            LobbyConfig.slots[i] = {
-                idx: i,
-                type: s.type,
-                peerId: s.peerId || null,
-                charIdx: s.charIdx,
-                team: s.team,
-                tag: s.tag || '',
-                ready: true
-            };
-        });
-    }
+    applyRemoteSlots(msg.slots);
     applyLocalSlotPerspective();
     applySessionTagToSlots();
     syncLobbyControlsFromConfig();
@@ -165,18 +215,20 @@ function applyRemoteLobby(msg) {
 }
 
 function applyRemoteLaunch(msg) {
-    const roundId = msg.roundId || 0;
+    const roundId = Math.max(0, Math.floor(finiteNum(msg.roundId, 0)));
     if (roundId && roundId === NetSync.appliedLaunchRound && Match.state === 'PLAYING') return;
     applyLobbyConfigPayload(msg.config);
     if (Array.isArray(msg.slots)) {
         msg.slots.forEach((s, i) => {
+            if (i > 3) return;
+            const clean = sanitizeRemoteSlot(s, i);
             LobbyConfig.slots[i] = {
                 idx: i,
-                type: s.peerId && s.peerId === NetworkAdapter.peerId ? 'LOCAL' : (s.peerId ? 'REMOTE' : 'BOT'),
-                peerId: s.peerId || null,
-                charIdx: s.charIdx,
-                team: s.team,
-                tag: s.tag || '',
+                type: clean.peerId && clean.peerId === NetworkAdapter.peerId ? 'LOCAL' : (clean.peerId ? 'REMOTE' : 'BOT'),
+                peerId: clean.peerId,
+                charIdx: clean.charIdx,
+                team: clean.team,
+                tag: clean.tag,
                 ready: true
             };
         });
@@ -190,26 +242,23 @@ function applyRemoteLaunch(msg) {
 }
 
 function applyRemoteMatchEnd(msg) {
-    if (msg.roundId && Match.roundId && msg.roundId !== Match.roundId) return;
-    if (msg.roundId && msg.roundId === NetSync.appliedEndRound) return;
-    NetSync.appliedEndRound = msg.roundId || Match.roundId;
-    if (msg.scores) {
-        Match.teamScores.GOLD = msg.scores.GOLD;
-        Match.teamScores.RED = msg.scores.RED;
-    }
-    if (Array.isArray(msg.entities)) {
-        msg.entities.forEach(se => {
-            const ent = Match.entities.find(e => e.id === se.id);
-            if (!ent) return;
-            ent.kills = se.kills;
-            ent.deaths = se.deaths;
-            ent.headshots = se.headshots;
-            ent.shotsFired = se.shotsFired;
-            ent.shotsHit = se.shotsHit;
-            if (se.lives != null) ent.lives = se.lives;
-        });
-    }
-    endMatchDebrief(msg.winnerText || 'MATCH OVER', true);
+    const clean = sanitizeMatchEnd(msg);
+    if (clean.roundId && Match.roundId && clean.roundId !== Match.roundId) return;
+    if (clean.roundId && clean.roundId === NetSync.appliedEndRound) return;
+    NetSync.appliedEndRound = clean.roundId || Match.roundId;
+    Match.teamScores.GOLD = clean.scores.GOLD;
+    Match.teamScores.RED = clean.scores.RED;
+    clean.entities.forEach(se => {
+        const ent = Match.entities.find(e => e.id === se.id);
+        if (!ent) return;
+        ent.kills = se.kills;
+        ent.deaths = se.deaths;
+        ent.headshots = se.headshots;
+        ent.shotsFired = se.shotsFired;
+        ent.shotsHit = se.shotsHit;
+        if (se.lives != null) ent.lives = se.lives;
+    });
+    endMatchDebrief(clean.winnerText || 'MATCH OVER', true);
 }
 
 function collectLocalInputFrame() {
@@ -230,6 +279,13 @@ function collectLocalInputFrame() {
         aimYaw: getLocalAimAngles().yaw,
         aimPitch: getLocalAimAngles().pitch
     };
+}
+
+function recordLocalPrediction(seq) {
+    const p = Match.localPlayer;
+    if (!p) return;
+    NetSync.localHistory.push({ seq, x: p.pos.x, y: p.pos.y, z: p.pos.z });
+    if (NetSync.localHistory.length > 90) NetSync.localHistory.shift();
 }
 
 function noteLocalEdge(kind, value) {
@@ -298,6 +354,7 @@ function convertRemoteToBot(slotIndex) {
     delete NetSync.guestInputs[slotIndex];
     delete NetSync.guestActions[slotIndex];
     delete NetSync.lastInputSeq[slotIndex];
+    delete NetSync.lastAppliedSeq[slotIndex];
     delete NetSync.lastInputAt[slotIndex];
 }
 
@@ -328,6 +385,7 @@ function updateRemoteHumans(dt) {
         ent.isCrouching = !!input.crouch;
         ent.freeAiming = !!input.freeAim;
         applyCombatantMotion(ent, input, dt);
+        if (input.seq != null) NetSync.lastAppliedSeq[ent.slotIndex] = input.seq;
         const wDef = WEAPONS[ent.activeWeapon];
         if (wDef && wDef.auto && input.fire) fireRemoteWeapon(ent, input);
         poseCombatantMesh(ent, dt);
@@ -396,7 +454,8 @@ function buildSnapshot() {
             shotsFired: e.shotsFired, shotsHit: e.shotsHit,
             wave: !!e.isWaveEnemy,
             team: e.team,
-            slotIndex: e.slotIndex
+            slotIndex: e.slotIndex,
+            ackSeq: e.isRemote ? (NetSync.lastAppliedSeq[e.slotIndex] || 0) : 0
         })),
         pickups: pickups.map(pk => ({ id: pk.id, active: pk.active })),
         doors: blastDoors.map(d => ({ isOpen: d.isOpen })),
@@ -462,20 +521,27 @@ function applyGuestSnapshotWorld(snap) {
         if (se.shotsFired != null) ent.shotsFired = se.shotsFired;
         if (se.shotsHit != null) ent.shotsHit = se.shotsHit;
         if (Array.isArray(se.ownedWeapons)) ent.ownedWeapons = se.ownedWeapons.slice();
-        ent.activeWeapon = se.weapon;
+        if (ent.isLocal) {
+            const pendingFresh = NetSync.pendingWeapon && (performance.now() - NetSync.pendingWeaponAt < 900);
+            if (pendingFresh && se.weapon !== NetSync.pendingWeapon && ent.ownedWeapons.includes(NetSync.pendingWeapon)) {
+                ent.activeWeapon = NetSync.pendingWeapon;
+            } else {
+                ent.activeWeapon = se.weapon;
+                if (!pendingFresh || se.weapon === NetSync.pendingWeapon) NetSync.pendingWeapon = null;
+            }
+        } else {
+            ent.activeWeapon = se.weapon;
+        }
         if (se.ammo) {
             Object.keys(se.ammo).forEach(id => {
                 if (!ent.ammo[id]) ent.ammo[id] = { mag: 0, reserve: 0 };
                 ent.ammo[id].mag = se.ammo[id].mag;
                 ent.ammo[id].reserve = se.ammo[id].reserve;
             });
-        } else if (ent.ammo[se.weapon]) {
-            ent.ammo[se.weapon].mag = se.mag;
-            ent.ammo[se.weapon].reserve = se.reserve;
         }
         if (se.reloadTimer != null) ent.reloadTimer = se.reloadTimer;
         ent.mines = se.mines;
-        ent.isCrouching = se.crouch;
+        if (!ent.isLocal || se.dead || wasDead) ent.isCrouching = se.crouch;
         if (ent.isLocal) {
             reconcileLocalFromSnapshot(ent, se, wasDead, prevWeapon, prevOwned);
             updateHUD();
@@ -546,10 +612,22 @@ function spawnGuestWaveEnemy(se) {
     return enemy;
 }
 
+function historyPoseForAck(ackSeq) {
+    if (!ackSeq) return null;
+    for (let i = NetSync.localHistory.length - 1; i >= 0; i--) {
+        if (NetSync.localHistory[i].seq === ackSeq) return NetSync.localHistory[i];
+    }
+    return null;
+}
+
 function reconcileLocalFromSnapshot(ent, se, wasDead, prevWeapon, prevOwned) {
-    const dx = se.x - ent.pos.x;
-    const dy = se.y - ent.pos.y;
-    const dz = se.z - ent.pos.z;
+    const hist = historyPoseForAck(se.ackSeq);
+    const baseX = hist ? hist.x : ent.pos.x;
+    const baseY = hist ? hist.y : ent.pos.y;
+    const baseZ = hist ? hist.z : ent.pos.z;
+    const dx = se.x - baseX;
+    const dy = se.y - baseY;
+    const dz = se.z - baseZ;
     const err = Math.hypot(dx, dy, dz);
     if (se.dead && !wasDead) {
         ent.dead = true;
@@ -557,7 +635,7 @@ function reconcileLocalFromSnapshot(ent, se, wasDead, prevWeapon, prevOwned) {
         if (se.respawnTimer != null) ent.respawnTimer = se.respawnTimer;
         if (se.lives != null) ent.lives = se.lives;
         document.getElementById('crimson-wipe').classList.add('active');
-        document.getElementById('respawn-killer').textContent = 'WAITING TO RESPAWN';
+        document.getElementById('respawn-killer').textContent = NetSync.lastElimText || 'WAITING TO RESPAWN';
         showRespawnBanner(ent);
         releasePointerLock();
         SoundFX.playEliminated();
@@ -568,6 +646,8 @@ function reconcileLocalFromSnapshot(ent, se, wasDead, prevWeapon, prevOwned) {
     if (!se.dead && wasDead) {
         ent.dead = false;
         ent.pos.set(se.x, se.y, se.z);
+        NetSync.localHistory = [];
+        NetSync.lastElimText = '';
         document.getElementById('crimson-wipe').classList.remove('active');
         document.getElementById('respawn-banner').classList.add('hidden');
         updateFirstPersonWeaponVisual(ent.activeWeapon);
@@ -576,13 +656,115 @@ function reconcileLocalFromSnapshot(ent, se, wasDead, prevWeapon, prevOwned) {
     if (ent.activeWeapon !== prevWeapon || (ent.ownedWeapons || []).join(',') !== prevOwned) {
         updateFirstPersonWeaponVisual(ent.activeWeapon);
     }
-    if (!ent.dead && err > 1.15) {
-        ent.pos.set(se.x, se.y, se.z);
+    if (!ent.dead && (wasDead || err > 1.15)) {
+        if (wasDead) {
+            ent.pos.set(se.x, se.y, se.z);
+        } else {
+            ent.pos.x += dx;
+            ent.pos.y += dy;
+            ent.pos.z += dz;
+        }
     } else if (!ent.dead && err > 0.28) {
         ent.pos.x += dx * 0.18;
         ent.pos.y += dy * 0.18;
         ent.pos.z += dz * 0.18;
     }
+    if (se.ackSeq) {
+        NetSync.localHistory = NetSync.localHistory.filter(h => h.seq > se.ackSeq);
+    }
+}
+
+function playRemoteShotFx(shooter, weaponId, origin, dir, rounds) {
+    const wDef = WEAPONS[weaponId] || WEAPONS.s9;
+    const lp = Match.localPlayer;
+    if (lp) {
+        const dToP = origin.distanceTo(lp.pos);
+        if (dToP < 48) {
+            const distVol = 1 / (1 + Math.pow(dToP / 7.5, 1.85));
+            const distMuffle = Math.min(1, dToP / 36);
+            const rightX = Math.cos(lp.yaw);
+            const rightZ = -Math.sin(lp.yaw);
+            const dx = origin.x - lp.pos.x;
+            const dz = origin.z - lp.pos.z;
+            const pan = dToP > 0.1 ? Math.max(-0.85, Math.min(0.85, (dx * rightX + dz * rightZ) / dToP)) : 0;
+            SoundFX.playShoot(wDef.sound, Math.max(0.06, distVol * 0.92), distMuffle, pan);
+            if (rounds > 1) SoundFX.playShoot(wDef.sound, Math.max(0.05, distVol * 0.82), distMuffle, pan);
+        }
+    }
+    const end = origin.clone().addScaledVector(dir, wDef.range);
+    spawnTracer(origin.clone().addScaledVector(dir, 0.55), end, weaponId === 'aureate' ? 0xffd700 : 0xffe49e);
+}
+
+function applyOneGuestEvent(ev) {
+    if (!ev) return;
+    const key = ev.seq ? `${ev.kind}:${ev.seq}` : '';
+    if (key) {
+        if (NetSync.seenEvents[key]) return;
+        NetSync.seenEvents[key] = true;
+    }
+    const local = Match.localPlayer;
+    if (ev.kind === 'shot') {
+        if (local && ev.shooterId === local.id) return;
+        const origin = new THREE.Vector3(ev.x, ev.y, ev.z);
+        const dir = new THREE.Vector3(ev.dx, ev.dy, ev.dz);
+        if (dir.lengthSq() < 0.0001) dir.set(0, 0, -1);
+        else dir.normalize();
+        const shooter = Match.entities.find(e => e.id === ev.shooterId);
+        playRemoteShotFx(shooter, ev.weapon, origin, dir, ev.rounds);
+        return;
+    }
+    if (ev.kind === 'hit' && local && ev.shooterId === local.id) {
+        SoundFX.playHit(ev.zone);
+        flashHitMarker(ev.zone);
+        return;
+    }
+    if (ev.kind === 'damage' && local && ev.victimId === local.id) {
+        flashScreen('rgba(210, 20, 20, 0.36)');
+        updateHUD();
+        return;
+    }
+    if (ev.kind === 'explode') {
+        SoundFX.playExplosion();
+        const boom = new THREE.Mesh(
+            new THREE.SphereGeometry(2.6, 10, 8),
+            new THREE.MeshBasicMaterial({ color: 0xff7b24, transparent: true, opacity: 0.78 })
+        );
+        boom.position.set(ev.x, ev.y, ev.z);
+        dynamicGroup.add(boom);
+        bulletsFX.push({ mesh: boom, life: 0.26, grow: true });
+        if (local && !local.dead && local.pos.distanceTo(boom.position) < 4.8) {
+            flashScreen('rgba(255, 110, 20, 0.45)');
+        }
+        return;
+    }
+    if (ev.kind === 'pickup' && local && ev.entityId === local.id) {
+        SoundFX.playPickup(!!ev.aureate);
+        flashScreen(ev.aureate ? 'rgba(255,215,0,0.28)' : 'rgba(52,211,153,0.18)');
+        showToast(`PICKED UP ${ev.label || 'ITEM'}`);
+        updateHUD();
+        return;
+    }
+    if (ev.kind === 'door') {
+        SoundFX.playDoor();
+        return;
+    }
+    if (ev.kind === 'slap') {
+        SoundFX.playSlap();
+        return;
+    }
+    if (ev.kind === 'elim' && local && ev.victimId === local.id) {
+        NetSync.lastElimText = ev.self
+            ? 'SELF-ELIMINATED'
+            : `NEUTRALIZED BY ${ev.killerName || 'ENEMY'} (${(WEAPONS[ev.weapon] && WEAPONS[ev.weapon].short) || ev.label || 'WEAPON'})`;
+        const killerEl = document.getElementById('respawn-killer');
+        if (killerEl) killerEl.textContent = NetSync.lastElimText;
+    }
+}
+
+function applyRemoteEvents(msg) {
+    if (msg.roundId && Match.roundId && msg.roundId !== Match.roundId) return;
+    const list = Array.isArray(msg.events) ? msg.events : [msg];
+    list.forEach(raw => applyOneGuestEvent(sanitizeGameEvent(raw)));
 }
 
 function interpolateGuestEntities() {
@@ -627,10 +809,13 @@ function updateNetSync(dt) {
         NetSync.snapAccum += dt;
         if (NetSync.snapAccum >= 0.055) {
             NetSync.snapAccum = 0;
+            flushHostEvents();
             NetworkAdapter.broadcastUnreliable(buildSnapshot());
         }
     } else if (NetworkAdapter.role === 'guest' && Match.state === 'PLAYING') {
-        NetworkAdapter.sendToHostUnreliable(collectLocalInputFrame());
+        const frame = collectLocalInputFrame();
+        NetworkAdapter.sendToHostUnreliable(frame);
+        recordLocalPrediction(frame.seq);
         interpolateGuestEntities();
     }
 }

@@ -5,7 +5,7 @@ function renderLobbySlots() {
     const container = document.getElementById('lobby-slots');
     const isTeamMode = (LobbyConfig.mode === 'squad_versus' || LobbyConfig.modeChoice === 'surprise' || LobbyConfig.mode === 'surprise');
     container.innerHTML = LobbyConfig.slots.map((s, idx) => {
-        const ch = CHARACTERS[s.charIdx];
+        const ch = CHARACTERS[clampCharIdx(s.charIdx)] || CHARACTERS[0];
         const teamColor = s.team === 'GOLD' ? 'text-amber-300 border-amber-500/60 bg-amber-950/60' : 'text-red-300 border-red-500/60 bg-red-950/60';
         const linkState = slotLinkLabel(s);
         const displayName = escapeHtml(slotDisplayName(s));
@@ -19,7 +19,7 @@ function renderLobbySlots() {
                 </div>
                 <div class="flex items-center gap-1">
                     <button data-cycle-char="${idx}" class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-600 text-[10px] text-amber-200 cursor-pointer">SKIN</button>
-                    ${isTeamMode ? `<button data-cycle-team="${idx}" class="px-2 py-0.5 rounded border text-[10px] font-bold cursor-pointer ${teamColor}">${s.team}</button>` : ''}
+                    ${isTeamMode ? `<button data-cycle-team="${idx}" class="px-2 py-0.5 rounded border text-[10px] font-bold cursor-pointer ${teamColor}">${escapeHtml(s.team === 'RED' ? 'RED' : 'GOLD')}</button>` : ''}
                 </div>
             </div>
         `;
@@ -123,9 +123,17 @@ function signalErrorText(reason) {
     return `SIGNALING ERROR // ${String(reason || 'UNREACHABLE').toUpperCase()}`;
 }
 
+function hostedRoomActive() {
+    return NetworkAdapter.mode === 'SIGNALING' && !!NetworkAdapter.roomCode;
+}
+
 function updateRoomCodeUI() {
-    document.getElementById('lobby-room-code').textContent = NetworkAdapter.roomCode;
-    document.getElementById('top-room-pill').textContent = `ROOM: ${NetworkAdapter.roomCode}`;
+    const hosted = hostedRoomActive();
+    const code = hosted ? NetworkAdapter.roomCode : 'SOLO';
+    document.getElementById('lobby-room-code').textContent = code;
+    document.getElementById('top-room-pill').textContent = `ROOM: ${code}`;
+    const copyBtn = document.getElementById('btn-copy-code');
+    if (copyBtn) copyBtn.disabled = !hosted;
 }
 
 function requestLaunchMatch() {
@@ -143,6 +151,7 @@ function requestLaunchMatch() {
         applyLocalSlotPerspective();
         Match.roundId = (Match.roundId || 0) + 1;
         launchMatch(true);
+        if (typeof syncBackgroundTicker === 'function') syncBackgroundTicker();
         NetworkAdapter.setRoomMatchState(true);
         NetworkAdapter.broadcastReliable({
             t: NetMsg.LAUNCH,
@@ -209,6 +218,7 @@ function launchMatch(fromHosted) {
     clearWorldTags();
 
     Match.state = 'PLAYING';
+    if (typeof syncBackgroundTicker === 'function') syncBackgroundTicker();
     updateStanceHUD(Match.localPlayer);
     updateHUD();
     updatePointerLockUI();
@@ -217,6 +227,7 @@ function launchMatch(fromHosted) {
 
 function returnToRoomLobby(fromNet) {
     Match.state = 'LOBBY';
+    if (typeof syncBackgroundTicker === 'function') syncBackgroundTicker();
     Match.watchOpen = false;
     Match.winnerText = null;
     releasePointerLock();
@@ -244,6 +255,7 @@ function requestLeaveOrLobby() {
     if (isHostedMatch() && !isHost()) {
         NetworkAdapter.leaveRoom();
         returnToRoomLobby(true);
+        NetworkAdapter.roomCode = '';
         updateRoomCodeUI();
         setLobbyStatus('LEFT ROOM // SOLO VS BOTS AVAILABLE');
         return;
@@ -271,6 +283,7 @@ function takeOverDepartedGuest(peerId, slotHint) {
 function bindUIControls() {
     // Room Code Actions
     document.getElementById('btn-copy-code').addEventListener('click', () => {
+        if (!hostedRoomActive()) return;
         const ta = document.createElement('textarea');
         ta.value = NetworkAdapter.roomCode;
         document.body.appendChild(ta);
@@ -366,6 +379,21 @@ function bindUIControls() {
         setLobbyStatus('HOST LEFT // MATCH ENDED // SOLO VS BOTS AVAILABLE');
         const netLine = document.getElementById('lobby-net-line');
         if (netLine) netLine.textContent = 'NetAdapter: Local Sim // P2P when hosted';
+    });
+    NetworkAdapter.on('connect_failed', () => {
+        returnToRoomLobby(true);
+        updateRoomCodeUI();
+        renderLobbySlots();
+        refreshHostedLobbyControls();
+        setLobbyStatus('DIRECT CONNECTION FAILED // SOLO VS BOTS AVAILABLE');
+        const netLine = document.getElementById('lobby-net-line');
+        if (netLine) netLine.textContent = 'NetAdapter: Local Sim // P2P when hosted';
+    });
+    NetworkAdapter.on('signaling_lost', () => {
+        const live = Match.state === 'PLAYING' || Match.state === 'DEBRIEF' || Match.state === 'PAUSED';
+        setLobbyStatus(live
+            ? 'SIGNALING LOST // MATCH CONTINUES FOR CONNECTED PLAYERS'
+            : 'SIGNALING LOST // CONNECTED PLAYERS CAN CONTINUE // NEW PLAYERS NEED A NEW ROOM');
     });
     NetworkAdapter.on('host_signaling_lost', () => {
         returnToRoomLobby(true);

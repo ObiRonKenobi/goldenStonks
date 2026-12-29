@@ -36,6 +36,7 @@ function switchLocalWeapon(slotNum) {
     updateFirstPersonWeaponVisual(wDef.id);
     SoundFX.playWeaponSwap();
     updateHUD();
+    if (typeof notePendingWeapon === 'function') notePendingWeapon(wDef.id);
     if (isHostedMatch() && !isHost()) noteLocalEdge('weapon', slotNum);
 }
 
@@ -95,6 +96,18 @@ function fireCombatantWeapon(shooter, aimDir) {
     resolveHitscanShot(shooter, origin, aimDir, wDef, spread, isDual ? 0.045 : 0);
     if (rounds > 1) {
         resolveHitscanShot(shooter, origin, aimDir, wDef, spread, -0.045);
+    }
+
+    if (typeof emitHostEvent === 'function') {
+        emitHostEvent({
+            kind: 'shot',
+            shooterId: shooter.id,
+            weapon: shooter.activeWeapon,
+            dual: isDual,
+            rounds,
+            x: origin.x, y: origin.y, z: origin.z,
+            dx: aimDir.x, dy: aimDir.y, dz: aimDir.z
+        }, false);
     }
 
     if (st.mag === 0 && st.reserve > 0) {
@@ -240,10 +253,14 @@ function applyBulletDamage(attacker, victim, wDef, zone = 'BODY') {
     if (attacker.isLocal) {
         SoundFX.playHit(zone);
         flashHitMarker(zone);
+    } else if (typeof emitHostEvent === 'function') {
+        emitHostEvent({ kind: 'hit', shooterId: attacker.id, zone }, true);
     }
     if (victim.isLocal) {
         flashScreen('rgba(210, 20, 20, 0.36)');
         updateHUD();
+    } else if (typeof emitHostEvent === 'function') {
+        emitHostEvent({ kind: 'damage', victimId: victim.id }, true);
     }
 
     if (victim.health <= 0) {
@@ -254,7 +271,7 @@ function applyBulletDamage(attacker, victim, wDef, zone = 'BODY') {
 function trySlapAttack(attacker) {
     if (!attacker || attacker.dead || attacker.slapCooldown > 0) return;
     attacker.slapCooldown = 0.55;
-    if (attacker.isLocal) SoundFX.playSlap();
+    if (attacker.isLocal || (typeof isHostedMatch === 'function' && isHostedMatch() && isHost())) SoundFX.playSlap();
 
     const origin = new THREE.Vector3(attacker.pos.x, attacker.pos.y + attacker.eyeHeight, attacker.pos.z);
     const look = new THREE.Vector3(0, 0, -1).applyEuler(new THREE.Euler(attacker.pitch, attacker.yaw, 0, 'YXZ'));
@@ -270,6 +287,9 @@ function trySlapAttack(attacker) {
         bestDist = dist;
         best = other;
     });
+    if (typeof emitHostEvent === 'function') {
+        emitHostEvent({ kind: 'slap', attackerId: attacker.id }, true);
+    }
     if (!best) return;
     if (attacker.isLocal) {
         flashHitMarker('BODY');
@@ -316,6 +336,17 @@ function handleElimination(killer, victim, weaponLabel, isHeadshot) {
         addKillFeed(`${killer.shortName} [${weaponLabel}] ${victim.shortName}`, '#f87171');
     } else {
         addKillFeed(`${victim.shortName} SELF-ELIMINATED`, '#f87171');
+    }
+
+    if (typeof emitHostEvent === 'function') {
+        emitHostEvent({
+            kind: 'elim',
+            victimId: victim.id,
+            killerName: killer && killer.id !== victim.id ? killer.shortName : '',
+            weapon: killer ? killer.activeWeapon : 's9',
+            label: weaponLabel,
+            self: !killer || killer.id === victim.id
+        }, true);
     }
 
     if (victim.isLocal) {
@@ -393,6 +424,9 @@ function detonateMine(mine, triggerAttacker = null) {
     boom.position.copy(mine.pos);
     dynamicGroup.add(boom);
     bulletsFX.push({ mesh: boom, life: 0.26, grow: true });
+    if (typeof emitHostEvent === 'function') {
+        emitHostEvent({ kind: 'explode', x: mine.pos.x, y: mine.pos.y, z: mine.pos.z }, true);
+    }
 
     const owner = Match.entities.find(e => e.id === mine.ownerId) || triggerAttacker || null;
     Match.deferVictory = true;
