@@ -17,13 +17,48 @@ const LobbyConfig = {
     bigHeadMode: false,
     paintballMode: false,
     botSkill: 1,            // 0: Operative, 1: 00-Agent, 2: 00-Stonks
+    localTag: '',
     slots: [
-        { idx: 0, type: 'LOCAL', peerId: null, charIdx: 0, team: 'GOLD', ready: true },
-        { idx: 1, type: 'BOT',   peerId: null, charIdx: 1, team: 'GOLD', ready: true },
-        { idx: 2, type: 'BOT',   peerId: null, charIdx: 2, team: 'RED',  ready: true },
-        { idx: 3, type: 'BOT',   peerId: null, charIdx: 3, team: 'RED',  ready: true }
+        { idx: 0, type: 'LOCAL', peerId: null, charIdx: 0, team: 'GOLD', tag: '', ready: true },
+        { idx: 1, type: 'BOT',   peerId: null, charIdx: 1, team: 'GOLD', tag: '', ready: true },
+        { idx: 2, type: 'BOT',   peerId: null, charIdx: 2, team: 'RED',  tag: '', ready: true },
+        { idx: 3, type: 'BOT',   peerId: null, charIdx: 3, team: 'RED',  tag: '', ready: true }
     ]
 };
+
+const PLAYER_TAG_MAX = 16;
+
+function sanitizePlayerTag(raw) {
+    return String(raw || '')
+        .toUpperCase()
+        .replace(/[^A-Z0-9 _-]/g, '')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, PLAYER_TAG_MAX);
+}
+
+function escapeHtml(text) {
+    return String(text || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+}
+
+function slotDisplayName(slot) {
+    const ch = CHARACTERS[slot && slot.charIdx] || CHARACTERS[0];
+    if (!slot || slot.type === 'BOT') return ch.name;
+    return sanitizePlayerTag(slot.tag) || ch.name;
+}
+
+function applySessionTagToSlots() {
+    const localIdx = (typeof NetworkAdapter !== 'undefined' && NetworkAdapter.localSlotIndex) || 0;
+    LobbyConfig.slots.forEach((slot, idx) => {
+        slot.tag = slot.tag || '';
+        if (idx === localIdx && slot.type === 'LOCAL') slot.tag = LobbyConfig.localTag || '';
+        if (slot.type === 'BOT') slot.tag = '';
+    });
+}
 
 function getLocalSlot() {
     return LobbyConfig.slots[NetworkAdapter.localSlotIndex] || LobbyConfig.slots[0];
@@ -58,6 +93,7 @@ function fillEmptySlotsAsBots() {
         if (slot.type !== 'LOCAL' && slot.type !== 'REMOTE') {
             slot.type = 'BOT';
             slot.peerId = null;
+            slot.tag = '';
         }
     });
 }
@@ -71,6 +107,7 @@ function pickRandomEntry(list, avoid) {
 }
 
 function resolveMatchSetup() {
+    // Surprise stays a lobby choice. Each launch or rematch rolls a fresh mode/loadout.
     LobbyConfig.modeChoice = LobbyConfig.modeChoice || LobbyConfig.mode;
     LobbyConfig.loadoutChoice = LobbyConfig.loadoutChoice || LobbyConfig.loadout;
     if (LobbyConfig.modeChoice === 'surprise') {

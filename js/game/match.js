@@ -12,13 +12,18 @@ const Match = {
     toastTimer: 0,
     recoilPitch: 0,
     muzzleTimer: 0,
-    watchOpen: false
+    watchOpen: false,
+    roundId: 0,
+    winnerText: null,
+    deferVictory: false,
+    pendingVictory: false
 };
 
 const HUMAN_RESPAWN_SECONDS = 10;
 const BOT_RESPAWN_SECONDS = 2.6;
 const MAX_HEALTH = 120;
 const START_ARMOR = 60;
+const JUMP_VELOCITY = 7.4;
 
 function respawnDelayFor(ent) {
     if (!ent || ent.isWaveEnemy) return 999;
@@ -35,10 +40,11 @@ function createCombatant(slotCfg, idx) {
         ? `SOLO_${idx}`
         : (LobbyConfig.mode === 'coop_survival' ? 'GOLD' : slotCfg.team);
 
+    const displayName = slotDisplayName(slotCfg);
     const ent = {
         id: `op_${idx}`,
-        name: isLocal ? `${charDef.name} (YOU)` : charDef.name,
-        shortName: charDef.name,
+        name: isLocal ? `${displayName} (YOU)` : displayName,
+        shortName: displayName,
         charDef,
         isLocal,
         isRemote,

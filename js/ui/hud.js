@@ -38,12 +38,12 @@ function updateHUD() {
     } else if (LobbyConfig.mode === 'live_twice') {
         const sorted = [...Match.entities].filter(e => !e.isWaveEnemy).sort((a, b) => b.lives - a.lives);
         strip.innerHTML = sorted.slice(0, 4).map(e => `
-            <span class="px-1.5 py-0.5 rounded bg-black/65 border ${e.isLocal ? 'border-emerald-400 text-emerald-300' : 'border-slate-600 text-stone-300'}">${e.shortName.split(' ')[0]}: ${e.lives} ${e.lives === 1 ? 'LIFE' : 'LIVES'}</span>
+            <span class="px-1.5 py-0.5 rounded bg-black/65 border ${e.isLocal ? 'border-emerald-400 text-emerald-300' : 'border-slate-600 text-stone-300'}">${e.shortName}: ${e.lives} ${e.lives === 1 ? 'LIFE' : 'LIVES'}</span>
         `).join('');
     } else {
         const sorted = [...Match.entities].sort((a, b) => b.kills - a.kills);
         strip.innerHTML = sorted.slice(0, 4).map(e => `
-            <span class="px-1.5 py-0.5 rounded bg-black/65 border ${e.isLocal ? 'border-emerald-400 text-emerald-300' : 'border-slate-600 text-stone-300'}">${e.shortName.split(' ')[0]}: ${e.kills}</span>
+            <span class="px-1.5 py-0.5 rounded bg-black/65 border ${e.isLocal ? 'border-emerald-400 text-emerald-300' : 'border-slate-600 text-stone-300'}">${e.shortName}: ${e.kills}</span>
         `).join('');
     }
 }
@@ -163,7 +163,7 @@ function updateWorldTags() {
 
         const nextClass = isAureate ? AUREATE_TAG_CLASS : ALLY_TAG_CLASS;
         if (tag.className !== nextClass) tag.className = nextClass;
-        const nextText = isAureate ? `★ AUREATE: ${ent.shortName}` : `▲ ALLY: ${ent.shortName.split(' ')[0]}`;
+        const nextText = isAureate ? `★ AUREATE: ${ent.shortName}` : `▲ ALLY: ${ent.shortName}`;
         if (tag.textContent !== nextText) tag.textContent = nextText;
         tag.style.left = `${sx}px`;
         tag.style.top = `${sy}px`;
@@ -220,8 +220,20 @@ function flashScreen(rgba) {
     setTimeout(() => { sf.style.opacity = '0'; }, 95);
 }
 
+function rankMatchOperatives(list) {
+    const ops = list || Match.entities.filter(e => !e.isWaveEnemy);
+    if (LobbyConfig.mode === 'live_twice') {
+        return [...ops].sort((a, b) => (b.lives - a.lives) || (b.kills - a.kills));
+    }
+    return [...ops].sort((a, b) => b.kills - a.kills);
+}
+
 function checkMatchVictory() {
     if (Match.state !== 'PLAYING') return;
+    if (Match.deferVictory) {
+        Match.pendingVictory = true;
+        return;
+    }
     const limit = LobbyConfig.scoreLimit;
     let winnerText = null;
 
@@ -244,9 +256,13 @@ function checkMatchVictory() {
     }
 }
 
-function endMatchDebrief(winnerText) {
+function endMatchDebrief(winnerText, fromNet) {
+    if (Match.state === 'DEBRIEF' && Match.winnerText === winnerText) return;
     Match.state = 'DEBRIEF';
+    Match.winnerText = winnerText;
+    Match.watchOpen = false;
     releasePointerLock();
+    clearHeldLocalInput();
     clearWorldTags();
     document.getElementById('ingame-hud').classList.add('hidden');
     document.getElementById('respawn-banner').classList.add('hidden');
@@ -254,12 +270,16 @@ function endMatchDebrief(winnerText) {
     document.getElementById('debrief-screen').classList.remove('hidden');
     document.getElementById('debrief-room').textContent = NetworkAdapter.roomCode;
     document.getElementById('debrief-winner').textContent = winnerText;
+    if (!fromNet && isHostedMatch() && isHost()) {
+        NetworkAdapter.setRoomMatchState(true);
+        NetworkAdapter.broadcastReliable(buildMatchEndPayload(winnerText));
+    }
 
-    const operatives = Match.entities.filter(e => !e.isWaveEnemy).sort((a, b) => b.kills - a.kills);
+    const operatives = rankMatchOperatives();
     document.getElementById('debrief-table').innerHTML = operatives.map((e, i) => `
         <div class="flex items-center justify-between px-2 py-1 rounded ${e.isLocal ? 'bg-emerald-950/60 border border-emerald-500/50 text-emerald-200' : 'bg-slate-900/60 text-stone-200'}">
-            <span>#${i + 1} ${e.name}</span>
-            <span>KILLS: <b>${e.kills}</b> &bull; DEATHS: <b>${e.deaths}</b> &bull; HS: <b>${e.headshots}</b></span>
+            <span>#${i + 1} ${escapeHtml(e.name)}</span>
+            <span>KILLS: <b>${e.kills}</b> &bull; DEATHS: <b>${e.deaths}</b> &bull; HS: <b>${e.headshots}</b>${LobbyConfig.mode === 'live_twice' ? ` &bull; LIVES: <b>${e.lives}</b>` : ''}</span>
         </div>
     `).join('');
 
@@ -279,6 +299,7 @@ function toggleWatchMenu() {
         Match.watchOpen = !Match.watchOpen;
         if (Match.watchOpen) {
             releasePointerLock();
+            clearHeldLocalInput();
             document.getElementById('watch-screen').classList.remove('hidden');
             fillWatchScoreboard();
         } else {
@@ -290,6 +311,7 @@ function toggleWatchMenu() {
     if (Match.state === 'PLAYING') {
         Match.state = 'PAUSED';
         releasePointerLock();
+        clearHeldLocalInput();
         document.getElementById('watch-screen').classList.remove('hidden');
         fillWatchScoreboard();
     } else if (Match.state === 'PAUSED') {
@@ -315,10 +337,10 @@ function fillWatchScoreboard() {
     const secs = String(Math.floor(Match.elapsed % 60)).padStart(2, '0');
     document.getElementById('watch-clock').textContent = `${mins}:${secs} ELAPSED`;
 
-    const ops = Match.entities.filter(e => !e.isWaveEnemy).sort((a, b) => b.kills - a.kills);
+    const ops = rankMatchOperatives();
     document.getElementById('watch-scoreboard-rows').innerHTML = ops.map(e => `
         <div class="flex items-center justify-between px-3 py-1.5 rounded bg-emerald-950/50 border border-emerald-500/30">
-            <span class="${e.isLocal ? 'text-amber-300 font-bold' : 'text-emerald-200'}">${e.name}</span>
+            <span class="${e.isLocal ? 'text-amber-300 font-bold' : 'text-emerald-200'}">${escapeHtml(e.name)}</span>
             <span>K: <b>${e.kills}</b> | D: <b>${e.deaths}</b> | HS: <b>${e.headshots}</b></span>
         </div>
     `).join('');

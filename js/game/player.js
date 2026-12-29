@@ -227,7 +227,7 @@ function setupInputListeners() {
 
         // Space: Jump
         if (e.code === 'Space' && p.grounded && !p.dead) {
-            p.velY = 5.15;
+            p.velY = JUMP_VELOCITY;
             p.grounded = false;
             p.isCrouching = false;
             updateStanceHUD(p);
@@ -262,6 +262,10 @@ function setupInputListeners() {
         LocalInput.keys[e.code] = false;
     });
 
+    window.addEventListener('blur', () => {
+        clearHeldLocalInput();
+    });
+
     // Touch controls for mobile/tablet
     if ('ontouchstart' in window) {
         const tc = document.getElementById('touch-controls');
@@ -272,9 +276,27 @@ function setupInputListeners() {
             btn.addEventListener('touchstart', (e) => { e.preventDefault(); LocalInput.keys[code] = true; });
             btn.addEventListener('touchend', (e) => { e.preventDefault(); LocalInput.keys[code] = false; });
         });
-        document.getElementById('touch-fire').addEventListener('touchstart', (e) => { e.preventDefault(); fireLocalPlayer(); });
-        document.getElementById('touch-mine').addEventListener('touchstart', (e) => { e.preventDefault(); if (Match.localPlayer) throwProximityMine(Match.localPlayer); });
-        document.getElementById('touch-use').addEventListener('touchstart', (e) => { e.preventDefault(); if (Match.localPlayer) tryToggleNearestDoor(Match.localPlayer); });
+        document.getElementById('touch-fire').addEventListener('touchstart', (e) => {
+            e.preventDefault();
+            LocalInput.mouseDown = true;
+            fireLocalPlayer();
+        });
+        document.getElementById('touch-fire').addEventListener('touchend', (e) => {
+            e.preventDefault();
+            LocalInput.mouseDown = false;
+        });
+        document.getElementById('touch-mine').addEventListener('touchstart', (e) => {
+            e.preventDefault();
+            if (!Match.localPlayer) return;
+            if (isHostedMatch() && !isHost()) noteLocalEdge('mine');
+            else throwProximityMine(Match.localPlayer);
+        });
+        document.getElementById('touch-use').addEventListener('touchstart', (e) => {
+            e.preventDefault();
+            if (!Match.localPlayer) return;
+            if (isHostedMatch() && !isHost()) noteLocalEdge('door');
+            else tryToggleNearestDoor(Match.localPlayer);
+        });
         document.getElementById('touch-swap').addEventListener('touchstart', (e) => {
             e.preventDefault();
             const p = Match.localPlayer;
@@ -298,8 +320,12 @@ function updateRespawnCountdown(ent) {
     if ((ent.lives || 0) <= 0) {
         el.textContent = 'OUT OF LIVES';
         if (btn) btn.classList.add('hidden');
+        const hint = document.getElementById('respawn-hint');
+        if (hint) hint.classList.add('hidden');
         return;
     }
+    const hint = document.getElementById('respawn-hint');
+    if (hint) hint.classList.remove('hidden');
     if (btn) btn.classList.remove('hidden');
     el.textContent = `AUTO RESPAWN IN ${Math.max(0, Math.ceil(ent.respawnTimer))}...`;
 }
@@ -408,6 +434,7 @@ function fireLocalPlayer() {
         aimDir = new THREE.Vector3(0, 0, -1).applyEuler(new THREE.Euler(p.pitch, p.yaw, 0, 'YXZ')).normalize();
     }
     fireCombatantWeapon(p, aimDir);
+    if (isHostedMatch() && !isHost()) noteLocalEdge('fire');
 }
 
 function applyCombatantMotion(ent, input, dt) {
@@ -500,7 +527,7 @@ function updateLocalPlayer(dt) {
     }
 
     if (p.dead) {
-        p.respawnTimer -= dt;
+        if (isAuthoritativeSim()) p.respawnTimer -= dt;
         updateRespawnCountdown(p);
         if (p.respawnTimer <= 0 && (p.lives || 0) > 0 && isAuthoritativeSim()) respawnEntity(p);
         return;

@@ -302,7 +302,8 @@ function handleElimination(killer, victim, weaponLabel, isHeadshot) {
         addKillFeed('THE AUREATE GUN RETURNED TO CATWALK!', '#facc15');
     }
 
-    if (killer && killer.id !== victim.id) {
+    const enemyKill = killer && killer.id !== victim.id && killer.team !== victim.team;
+    if (enemyKill) {
         killer.kills++;
         if (isHeadshot) killer.headshots++;
         if (LobbyConfig.mode === 'squad_versus' || LobbyConfig.mode === 'coop_survival') {
@@ -311,6 +312,8 @@ function handleElimination(killer, victim, weaponLabel, isHeadshot) {
         }
         const hsTag = isHeadshot ? ' [HEADSHOT]' : '';
         addKillFeed(`${killer.shortName} [${weaponLabel}] ${victim.shortName}${hsTag}`, killer.isLocal ? '#4ade80' : '#fbbf24');
+    } else if (killer && killer.id !== victim.id) {
+        addKillFeed(`${killer.shortName} [${weaponLabel}] ${victim.shortName}`, '#f87171');
     } else {
         addKillFeed(`${victim.shortName} SELF-ELIMINATED`, '#f87171');
     }
@@ -392,17 +395,23 @@ function detonateMine(mine, triggerAttacker = null) {
     bulletsFX.push({ mesh: boom, life: 0.26, grow: true });
 
     const owner = Match.entities.find(e => e.id === mine.ownerId) || triggerAttacker || null;
+    Match.deferVictory = true;
     Match.entities.forEach(ent => {
         if (ent.dead) return;
         const dist = ent.pos.distanceTo(mine.pos);
         if (dist < 4.8) {
-            const dmg = Math.round((1 - dist / 4.8) * 145);
-            if (ent.armor > 0) {
-                const ab = Math.min(ent.armor, dmg * 0.5);
-                ent.armor = Math.max(0, ent.armor - ab);
-                ent.health = Math.max(0, ent.health - (dmg - ab));
+            if (LobbyConfig.licenseToKill) {
+                ent.armor = 0;
+                ent.health = 0;
             } else {
-                ent.health = Math.max(0, ent.health - dmg);
+                const dmg = Math.round((1 - dist / 4.8) * 145);
+                if (ent.armor > 0) {
+                    const ab = Math.min(ent.armor, dmg * 0.5);
+                    ent.armor = Math.max(0, ent.armor - ab);
+                    ent.health = Math.max(0, ent.health - (dmg - ab));
+                } else {
+                    ent.health = Math.max(0, ent.health - dmg);
+                }
             }
             if (ent.isLocal) {
                 flashScreen('rgba(255, 110, 20, 0.45)');
@@ -413,6 +422,11 @@ function detonateMine(mine, triggerAttacker = null) {
             }
         }
     });
+    Match.deferVictory = false;
+    if (Match.pendingVictory) {
+        Match.pendingVictory = false;
+        checkMatchVictory();
+    }
 }
 
 function spawnTracer(start, end, colorHex) {

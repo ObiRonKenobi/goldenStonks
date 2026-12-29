@@ -66,7 +66,7 @@ wss.on('connection', (ws) => {
                 send(ws, { type: 'error', reason: 'already_in_room' });
                 return;
             }
-            const room = { hostId: ws.peerId, peers: new Map() };
+            const room = { hostId: ws.peerId, peers: new Map(), matchInProgress: false };
             ws.roomCode = code;
             ws.slot = 0;
             room.peers.set(ws.peerId, { ws, slot: 0 });
@@ -84,6 +84,10 @@ wss.on('connection', (ws) => {
             const room = rooms.get(code);
             if (!room) {
                 send(ws, { type: 'error', reason: 'unknown_code' });
+                return;
+            }
+            if (room.matchInProgress) {
+                send(ws, { type: 'error', reason: 'match_in_progress' });
                 return;
             }
             const slot = nextSlot(room);
@@ -110,6 +114,17 @@ wss.on('connection', (ws) => {
             const room = rooms.get(ws.roomCode);
             const target = room.peers.get(msg.to);
             if (target) send(target.ws, { type: 'signal', from: ws.peerId, data: msg.data });
+            return;
+        }
+
+        if (type === 'room_state') {
+            if (!ws.roomCode || !rooms.has(ws.roomCode)) return;
+            const room = rooms.get(ws.roomCode);
+            if (room.hostId !== ws.peerId) {
+                send(ws, { type: 'error', reason: 'not_host' });
+                return;
+            }
+            room.matchInProgress = !!msg.matchInProgress;
             return;
         }
 

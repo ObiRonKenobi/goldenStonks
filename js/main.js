@@ -22,7 +22,7 @@ function animate(now) {
 
     try {
         if (Match.state === 'PLAYING') {
-            Match.elapsed += dt;
+            if (isAuthoritativeSim()) Match.elapsed += dt;
             if (Match.toastTimer > 0) {
                 Match.toastTimer -= dt;
                 if (Match.toastTimer <= 0) document.getElementById('hud-toast').style.opacity = '0';

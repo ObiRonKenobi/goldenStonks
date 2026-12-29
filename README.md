@@ -21,14 +21,14 @@ Desktop with pointer lock is the supported target. Touch controls exist, but mou
 - **Free-for-All Deathmatch:** every agent for themselves
 - **Man With Aureate Gun:** fight over a one-shot gold pistol
 - **You Only Live Twice:** every agent has 2 lives; last agent standing wins
-- **Surprise:** picks one of the five modes at random on each launch
+- **Surprise:** picks one of the five modes at random on each match launch, including rematch. The lobby keeps Surprise selected.
 
 ## Loadouts
 
 - **Espionage:** S-9 silenced pistol and KF-7 rifle, 2 mines
 - **Dual SMGs:** S-9, KF-7, and Dual ZMG-9MM, 2 mines
 - **Magnum + Mines:** S-9 and Cougar Magnum, 4 mines
-- **Surprise:** picks one of the three loadouts at random on each launch
+- **Surprise:** picks one of the three loadouts at random on each match launch, including rematch. The lobby keeps Surprise selected.
 
 The Aureate Gun is a fifth arena weapon. It appears only in Man With Aureate Gun, on the catwalk.
 
@@ -58,7 +58,7 @@ When a human is eliminated, a 10 second timer starts. Press Space or click Respa
 
 Solo play against bots works with no signaling server.
 
-A player can Host a lobby and share a code. Others Join that code. Up to 4 humans can sit in a room. Empty slots fill with bots when the host launches. Game traffic is peer-to-peer over WebRTC data channels. A tiny signaling websocket only helps browsers find each other.
+A player can Host a lobby and share a code. Others Join that code. Up to 4 humans can sit in a room. Empty slots fill with bots when the host launches. Each human can type a session player tag in the lobby. Other players see that tag on the roster, scoreboard, and debrief. Tags are not accounts and last only for the current browser session. A blank tag falls back to the character name. Bots keep their character names. Game traffic is peer-to-peer over WebRTC data channels. A tiny signaling websocket only helps browsers find each other.
 
 The browser connects with same-origin URL math:
 
@@ -75,7 +75,38 @@ node tools/signal-stub.mjs
 
 The stub listens on `ws://127.0.0.1:8787` and is only for local smoke tests. Production signaling is provided later by the website host at `/signal`. The signaling process does not simulate matches, bots, hits, or physics.
 
-Match model: host-authoritative with client prediction. If the host leaves, guests return to their own lobby.
+Match model: host-authoritative with client prediction. If the host leaves, guests return to their own lobby. Guests can Leave Room during a hosted match. The host can launch only after occupied human seats have both data channels open. New joins during play or debrief are rejected with `match_in_progress`.
+
+Signaling messages used by the game:
+
+- Client: `host`, `join`, `signal`, `leave`, and host-only `room_state` `{ matchInProgress }`
+- Server: `hosted`, `joined`, `peer_joined`, `peer_left`, `signal`, `error`
+- Join errors: `unknown_code`, `room_full`, `already_in_room`, `not_host`, `match_in_progress`
+
+If the website signaling server does not implement `room_state`, the host still rejects a late WebRTC peer with a reliable `match_busy` message and the guest leaves. Keep `/signal` compatible with that fallback.
+
+Game data channels:
+
+- Reliable: lobby, launch, lobby return, discrete actions, match end, slot updates
+- Unreliable: movement/look/held auto fire, snapshots
+
+Each round carries a `roundId`. Guests render the host `match_end` result instead of recalculating victory.
+
+## Local handoff checks
+
+These checks were run against the local static server and `tools/signal-stub.mjs`:
+
+- `/health` returned `200` and `ok`. Local scripts, CSS, fonts, and Three.js loaded without a CDN.
+- With signaling stopped, Host and Join failed clearly and solo vs bots still launched.
+- Solo play climbed a crate, walked both ramps, collected a weapon, respawned, stripped the pickup, and reached debrief.
+- Two clients shared Surprise rolls, rematched three times, and returned to the lobby together. Surprise re-rolled on rematch and stayed selected in the lobby.
+- Player tags entered in the lobby appeared for the other client, then on the match scoreboard and debrief. A guest could not rename the host seat.
+- All five modes launched for two clients plus bots. Guest co-op waves appeared.
+- Mine splash damaged owner and teammate, awarded a kill only for the enemy, and License to Kill mines were lethal in range.
+- Invalid codes, late joins, fifth clients, guest leave/bot takeover, and host leave all recovered to a usable lobby.
+- Four independent browser clients entered and finished the same match.
+
+Still owned by the website workspace: HTTPS hosting, production `/health`, same-origin `wss://<host>/signal`, and a real match plus rematch from two different networks. Local tests do not prove internet connectivity. TURN is not included.
 
 ## Project layout
 

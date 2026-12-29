@@ -7,12 +7,14 @@ function renderLobbySlots() {
     container.innerHTML = LobbyConfig.slots.map((s, idx) => {
         const ch = CHARACTERS[s.charIdx];
         const teamColor = s.team === 'GOLD' ? 'text-amber-300 border-amber-500/60 bg-amber-950/60' : 'text-red-300 border-red-500/60 bg-red-950/60';
+        const linkState = slotLinkLabel(s);
+        const displayName = escapeHtml(slotDisplayName(s));
         return `
             <div class="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded bg-black/55 border ${s.type === 'LOCAL' ? 'border-emerald-500/60' : (s.type === 'REMOTE' ? 'border-sky-500/60' : 'border-slate-700')}">
                 <div class="flex items-center gap-2">
                     <span class="w-3 h-3 rounded-sm inline-block border border-white/40" style="background:#${ch.suit.toString(16).padStart(6, '0')}"></span>
                     <div>
-                        <div class="font-bold text-stone-100 leading-tight">${ch.name} <span class="text-[10px] ${s.type === 'LOCAL' ? 'text-emerald-400' : (s.type === 'REMOTE' ? 'text-sky-300' : 'text-stone-400')}">[${s.type}]</span></div>
+                        <div class="font-bold text-stone-100 leading-tight">${displayName} <span class="text-[10px] ${s.type === 'LOCAL' ? 'text-emerald-400' : (s.type === 'REMOTE' ? 'text-sky-300' : 'text-stone-400')}">[${s.type}${linkState}]</span></div>
                     </div>
                 </div>
                 <div class="flex items-center gap-1">
@@ -22,6 +24,7 @@ function renderLobbySlots() {
             </div>
         `;
     }).join('');
+    refreshHostedLobbyControls();
 
     container.querySelectorAll('[data-cycle-char]').forEach(btn => {
         btn.addEventListener('click', () => {
@@ -29,7 +32,7 @@ function renderLobbySlots() {
             if (isHostedMatch() && !isHost() && i !== NetworkAdapter.localSlotIndex) return;
             LobbyConfig.slots[i].charIdx = (LobbyConfig.slots[i].charIdx + 1) % CHARACTERS.length;
             renderLobbySlots();
-            if (isHost()) NetworkAdapter.broadcastLobby();
+            sendLocalSlotUpdate();
         });
     });
 
@@ -42,6 +45,26 @@ function renderLobbySlots() {
             if (isHost()) NetworkAdapter.broadcastLobby();
         });
     });
+}
+
+function slotLinkLabel(slot) {
+    if (!isHostedMatch() || slot.type !== 'REMOTE' || !slot.peerId) return '';
+    return NetworkAdapter.peerChannelsReady(slot.peerId) ? ' READY' : ' CONNECTING';
+}
+
+function refreshHostedLobbyControls() {
+    const startBtn = document.getElementById('btn-start-match');
+    const rematchBtn = document.getElementById('btn-rematch');
+    const guest = isHostedMatch() && !isHost();
+    if (startBtn) startBtn.disabled = guest;
+    if (rematchBtn) rematchBtn.disabled = guest;
+    const lobbyReturn = document.getElementById('btn-lobby-return');
+    const watchLobby = document.getElementById('btn-watch-lobby');
+    const backLobby = document.getElementById('btn-back-lobby');
+    const leaveLabel = guest ? 'LEAVE ROOM' : 'LOBBY';
+    if (lobbyReturn) lobbyReturn.textContent = leaveLabel;
+    if (watchLobby) watchLobby.textContent = guest ? 'LEAVE ROOM' : 'RETURN TO ROOM LOBBY';
+    if (backLobby) backLobby.textContent = guest ? 'LEAVE ROOM' : 'CONFIGURE LOBBY';
 }
 
 function setLobbyStatus(text) {
@@ -64,7 +87,30 @@ function syncLobbyControlsFromConfig() {
         autoAimBtn.textContent = `AUTO-AIM: ${LobbyConfig.autoAimEnabled ? 'ON' : 'OFF'}`;
         autoAimBtn.classList.toggle('selected', LobbyConfig.autoAimEnabled);
     }
+    const bigHeadBtn = document.getElementById('toggle-bighead');
+    if (bigHeadBtn) {
+        bigHeadBtn.textContent = `DK BIG HEADS: ${LobbyConfig.bigHeadMode ? 'ON' : 'OFF'}`;
+        bigHeadBtn.classList.toggle('text-amber-300', LobbyConfig.bigHeadMode);
+    }
+    const paintballBtn = document.getElementById('toggle-paintball');
+    if (paintballBtn) {
+        paintballBtn.textContent = `PAINTBALL: ${LobbyConfig.paintballMode ? 'ON' : 'OFF'}`;
+        paintballBtn.classList.toggle('text-amber-300', LobbyConfig.paintballMode);
+    }
+    const skillBtn = document.getElementById('lobby-bot-skill');
+    if (skillBtn) skillBtn.textContent = `AI: ${['OPERATIVE', '00-AGENT', '00-STONKS'][LobbyConfig.botSkill] || '00-AGENT'}`;
+    const tagInput = document.getElementById('input-player-tag');
+    if (tagInput && document.activeElement !== tagInput) tagInput.value = LobbyConfig.localTag || '';
     if (typeof fillWatchOptions === 'function') fillWatchOptions();
+}
+
+function commitLocalPlayerTag(raw) {
+    LobbyConfig.localTag = sanitizePlayerTag(raw);
+    applySessionTagToSlots();
+    const tagInput = document.getElementById('input-player-tag');
+    if (tagInput && document.activeElement !== tagInput) tagInput.value = LobbyConfig.localTag;
+    renderLobbySlots();
+    sendLocalSlotUpdate();
 }
 
 function signalErrorText(reason) {
@@ -73,6 +119,7 @@ function signalErrorText(reason) {
     if (reason === 'already_in_room') return 'ALREADY IN A ROOM // LEAVE OR REFRESH TO SWITCH';
     if (reason === 'not_host') return 'ONLY THE HOST CAN DO THAT';
     if (reason === 'signaling_closed') return 'SIGNALING CLOSED // SOLO VS BOTS STILL AVAILABLE';
+    if (reason === 'match_in_progress') return 'JOIN FAILED // MATCH IN PROGRESS';
     return `SIGNALING ERROR // ${String(reason || 'UNREACHABLE').toUpperCase()}`;
 }
 
@@ -87,21 +134,34 @@ function requestLaunchMatch() {
         return;
     }
     if (isHostedMatch() && isHost()) {
+        if (!NetworkAdapter.hostedHumansReady()) {
+            setLobbyStatus('WAITING FOR ALL OPERATIVES TO CONNECT');
+            renderLobbySlots();
+            return;
+        }
         fillEmptySlotsAsBots();
         applyLocalSlotPerspective();
+        Match.roundId = (Match.roundId || 0) + 1;
         launchMatch(true);
+        NetworkAdapter.setRoomMatchState(true);
         NetworkAdapter.broadcastReliable({
             t: NetMsg.LAUNCH,
+            roundId: Match.roundId,
             slots: serializeSlots(),
             config: lobbyConfigPayload()
         });
         return;
     }
+    Match.roundId = (Match.roundId || 0) + 1;
     launchMatch(false);
 }
 
 function launchMatch(fromHosted) {
     if (!(fromHosted && isHostedMatch() && !isHost())) resolveMatchSetup();
+    resetNetSyncRound();
+    Match.winnerText = null;
+    Match.deferVictory = false;
+    Match.pendingVictory = false;
     SoundFX.init();
     while (dynamicGroup.children.length) dynamicGroup.remove(dynamicGroup.children[0]);
     activeMines = [];
@@ -158,7 +218,10 @@ function launchMatch(fromHosted) {
 function returnToRoomLobby(fromNet) {
     Match.state = 'LOBBY';
     Match.watchOpen = false;
+    Match.winnerText = null;
     releasePointerLock();
+    clearHeldLocalInput();
+    resetNetSyncRound();
     clearWorldTags();
     document.getElementById('ingame-hud').classList.add('hidden');
     document.getElementById('respawn-banner').classList.add('hidden');
@@ -168,11 +231,41 @@ function returnToRoomLobby(fromNet) {
     document.getElementById('lobby-screen').classList.remove('hidden');
     restoreLobbyChoices();
     syncLobbyControlsFromConfig();
-    if (!fromNet && isHostedMatch() && isHost()) {
+    if (fromNet !== true && isHostedMatch() && isHost()) {
+        NetworkAdapter.setRoomMatchState(false);
         NetworkAdapter.broadcastReliable({ t: NetMsg.LOBBY_RETURN });
         NetworkAdapter.broadcastLobby();
     }
     renderLobbySlots();
+    refreshHostedLobbyControls();
+}
+
+function requestLeaveOrLobby() {
+    if (isHostedMatch() && !isHost()) {
+        NetworkAdapter.leaveRoom();
+        returnToRoomLobby(true);
+        updateRoomCodeUI();
+        setLobbyStatus('LEFT ROOM // SOLO VS BOTS AVAILABLE');
+        return;
+    }
+    returnToRoomLobby(false);
+}
+
+function takeOverDepartedGuest(peerId, slotHint) {
+    let slotIndex = slotHint;
+    if (slotIndex == null || slotIndex < 0) {
+        const found = Match.entities.find(e => e.peerId === peerId);
+        slotIndex = found ? found.slotIndex : -1;
+    }
+    if (slotIndex >= 0 && Match.state !== 'LOBBY') convertRemoteToBot(slotIndex);
+    LobbyConfig.slots.forEach(slot => {
+        if (slot.type === 'LOCAL') return;
+        if (slot.peerId === peerId || slot.idx === slotIndex) {
+            slot.peerId = null;
+            slot.type = 'BOT';
+            slot.tag = '';
+        }
+    });
 }
 
 function bindUIControls() {
@@ -210,40 +303,81 @@ function bindUIControls() {
     });
 
     NetworkAdapter.on('hosted', () => {
+        applySessionTagToSlots();
         updateRoomCodeUI();
         renderLobbySlots();
+        refreshHostedLobbyControls();
         setLobbyStatus(`HOSTED ROOM ${NetworkAdapter.roomCode} // SHARE THE CODE // EMPTY SLOTS BECOME BOTS`);
         const netLine = document.getElementById('lobby-net-line');
         if (netLine) netLine.textContent = 'NetAdapter: Hosting P2P lobby';
     });
     NetworkAdapter.on('joined', () => {
+        applySessionTagToSlots();
         updateRoomCodeUI();
+        refreshHostedLobbyControls();
         setLobbyStatus(`JOINED ROOM ${NetworkAdapter.roomCode} // WAITING FOR HOST ROSTER`);
         const netLine = document.getElementById('lobby-net-line');
         if (netLine) netLine.textContent = 'NetAdapter: Joined P2P lobby';
     });
     NetworkAdapter.on('peer_joined', (msg) => {
         renderLobbySlots();
-        if (isHost()) setLobbyStatus(`OPERATIVE JOINED SLOT ${msg.slot + 1} // ${humanSlotCount()} HUMANS IN ROOM`);
+        if (isHost()) setLobbyStatus(`OPERATIVE JOINED SLOT ${msg.slot + 1} // CONNECTING // ${humanSlotCount()} HUMANS IN ROOM`);
+    });
+    NetworkAdapter.on('channel_open', () => {
+        renderLobbySlots();
+        if (isHostedMatch() && !isHost() && Match.state === 'LOBBY') sendLocalSlotUpdate();
+        if (isHost() && Match.state === 'LOBBY' && NetworkAdapter.hostedHumansReady()) {
+            setLobbyStatus(`ROOM ${NetworkAdapter.roomCode} READY // ${humanSlotCount()} HUMANS // EMPTY SLOTS BECOME BOTS`);
+        }
     });
     NetworkAdapter.on('peer_left', (msg) => {
+        takeOverDepartedGuest(msg.peerId, msg.slot);
         renderLobbySlots();
-        if (isHost()) setLobbyStatus(`OPERATIVE LEFT SLOT ${(msg.slot || 0) + 1} // BOT TAKES THE SEAT AT LAUNCH`);
+        if (isHost()) {
+            setLobbyStatus(Match.state === 'LOBBY'
+                ? `OPERATIVE LEFT SLOT ${(msg.slot || 0) + 1} // BOT TAKES THE SEAT AT LAUNCH`
+                : `OPERATIVE LEFT // BOT TAKES OVER THE SEAT`);
+        }
+    });
+    NetworkAdapter.on('peer_gone', (msg) => {
+        takeOverDepartedGuest(msg.peerId);
+        renderLobbySlots();
+        if (isHost() && Match.state === 'LOBBY') {
+            setLobbyStatus('CONNECTION DROPPED // SEAT OPEN FOR RETRY OR BOT');
+        }
+    });
+    NetworkAdapter.on('peer_failed', (msg) => {
+        takeOverDepartedGuest(msg.peerId);
+        renderLobbySlots();
+        if (isHost()) setLobbyStatus('CONNECTION FAILED // RETRY JOIN OR LAUNCH WITH BOTS');
+    });
+    NetworkAdapter.on('late_join', () => {
+        if (isHost()) setLobbyStatus('LATE JOIN REJECTED // MATCH IN PROGRESS');
     });
     NetworkAdapter.on('error', (msg) => {
         setLobbyStatus(signalErrorText(msg && msg.reason));
+        refreshHostedLobbyControls();
     });
     NetworkAdapter.on('host_left', () => {
         returnToRoomLobby(true);
         updateRoomCodeUI();
         renderLobbySlots();
-        setLobbyStatus('HOST LEFT // MATCH ENDED');
+        refreshHostedLobbyControls();
+        setLobbyStatus('HOST LEFT // MATCH ENDED // SOLO VS BOTS AVAILABLE');
         const netLine = document.getElementById('lobby-net-line');
         if (netLine) netLine.textContent = 'NetAdapter: Local Sim // P2P when hosted';
+    });
+    NetworkAdapter.on('host_signaling_lost', () => {
+        returnToRoomLobby(true);
+        updateRoomCodeUI();
+        renderLobbySlots();
+        refreshHostedLobbyControls();
+        setLobbyStatus('SIGNALING CLOSED // SOLO VS BOTS STILL AVAILABLE');
     });
     NetworkAdapter.on('left_room', () => {
         updateRoomCodeUI();
         renderLobbySlots();
+        refreshHostedLobbyControls();
     });
 
     // Mode & Loadout Buttons
@@ -339,11 +473,11 @@ function bindUIControls() {
         e.stopPropagation();
         requestLocalRespawn();
     });
-    document.getElementById('btn-start-match').addEventListener('click', requestLaunchMatch);
-    document.getElementById('btn-rematch').addEventListener('click', requestLaunchMatch);
-    document.getElementById('btn-back-lobby').addEventListener('click', returnToRoomLobby);
-    document.getElementById('btn-watch-resume').addEventListener('click', toggleWatchMenu);
-    document.getElementById('btn-watch-lobby').addEventListener('click', returnToRoomLobby);
+    document.getElementById('btn-start-match').addEventListener('click', () => requestLaunchMatch());
+    document.getElementById('btn-rematch').addEventListener('click', () => requestLaunchMatch());
+    document.getElementById('btn-back-lobby').addEventListener('click', () => requestLeaveOrLobby());
+    document.getElementById('btn-watch-resume').addEventListener('click', () => toggleWatchMenu());
+    document.getElementById('btn-watch-lobby').addEventListener('click', () => requestLeaveOrLobby());
 
     document.getElementById('watch-radar').addEventListener('click', () => {
         if (isHostedMatch() && !isHost()) return;
@@ -383,5 +517,17 @@ function bindUIControls() {
         if (Match.state === 'PLAYING' || Match.state === 'PAUSED') toggleWatchMenu();
     });
 
-    document.getElementById('btn-lobby-return').addEventListener('click', returnToRoomLobby);
+    document.getElementById('btn-lobby-return').addEventListener('click', () => requestLeaveOrLobby());
+    const tagInput = document.getElementById('input-player-tag');
+    if (tagInput) {
+        tagInput.value = LobbyConfig.localTag || '';
+        tagInput.addEventListener('input', () => {
+            LobbyConfig.localTag = sanitizePlayerTag(tagInput.value);
+            applySessionTagToSlots();
+            renderLobbySlots();
+        });
+        tagInput.addEventListener('change', () => commitLocalPlayerTag(tagInput.value));
+        tagInput.addEventListener('blur', () => commitLocalPlayerTag(tagInput.value));
+    }
+    refreshHostedLobbyControls();
 }

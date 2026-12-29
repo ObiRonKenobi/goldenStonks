@@ -37,7 +37,15 @@ function initThree() {
     camera.rotation.order = 'YXZ';
     scene.add(camera);
 
-    renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
+    try {
+        renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
+    } catch (err) {
+        renderer = null;
+    }
+    if (!renderer || !renderer.getContext()) {
+        wrap.innerHTML = '<div class="w-full h-full flex items-center justify-center text-amber-300 text-sm tracking-widest p-6 text-center">WEBGL UNAVAILABLE // THIS ARENA NEEDS A DESKTOP BROWSER WITH WEBGL</div>';
+        return;
+    }
     renderer.setPixelRatio(1);
     renderer.setSize(480, 360, false);
     wrap.innerHTML = '';
@@ -220,7 +228,7 @@ function getArenaFloorHeight(x, z, currentY = 0) {
     for (let i = 0; i < staticColliders.length; i++) {
         const c = staticColliders[i];
         if (c.isCrate && x >= c.minX - 0.25 && x <= c.maxX + 0.25 && z >= c.minZ - 0.25 && z <= c.maxZ + 0.25) {
-            if (currentY >= c.maxY - 0.45) {
+            if (currentY >= c.maxY - 0.55) {
                 h = Math.max(h, c.maxY);
             }
         }
@@ -234,7 +242,7 @@ function resolveHorizontalCollisions(pos, radius = 0.52) {
     pos.z = Math.max(-ARENA_HALF + 1.1, Math.min(ARENA_HALF - 1.1, pos.z));
 
     const pushOutBox = (minX, maxX, minZ, maxZ, maxY) => {
-        if (pos.y >= maxY - 0.35) return; // Standing on top of crate/obstacle
+        if (pos.y >= maxY - 0.42) return; // Standing on top of crate/obstacle
         const closestX = Math.max(minX, Math.min(pos.x, maxX));
         const closestZ = Math.max(minZ, Math.min(pos.z, maxZ));
         const dx = pos.x - closestX;

@@ -6,7 +6,11 @@ const NetMsg = {
     LAUNCH: 'launch',
     LOBBY_RETURN: 'lobby_return',
     INPUT: 'input',
+    ACTION: 'action',
     SNAPSHOT: 'snap',
+    MATCH_END: 'match_end',
+    SLOT_UPDATE: 'slot_update',
+    MATCH_BUSY: 'match_busy',
     EVENT: 'event',
     HOST_LEFT: 'host_left'
 };
@@ -21,7 +25,6 @@ function lobbyConfigPayload() {
         licenseToKill: LobbyConfig.licenseToKill,
         radarEnabled: LobbyConfig.radarEnabled,
         autoAimEnabled: LobbyConfig.autoAimEnabled,
-        lookSens: LobbyConfig.lookSens,
         bigHeadMode: LobbyConfig.bigHeadMode,
         paintballMode: LobbyConfig.paintballMode,
         botSkill: LobbyConfig.botSkill
@@ -38,7 +41,6 @@ function applyLobbyConfigPayload(cfg) {
     LobbyConfig.licenseToKill = !!cfg.licenseToKill;
     LobbyConfig.radarEnabled = cfg.radarEnabled !== false;
     LobbyConfig.autoAimEnabled = cfg.autoAimEnabled !== false;
-    LobbyConfig.lookSens = cfg.lookSens == null ? LobbyConfig.lookSens : cfg.lookSens;
     LobbyConfig.bigHeadMode = !!cfg.bigHeadMode;
     LobbyConfig.paintballMode = !!cfg.paintballMode;
     LobbyConfig.botSkill = cfg.botSkill == null ? LobbyConfig.botSkill : cfg.botSkill;
@@ -51,6 +53,7 @@ function serializeSlots() {
         peerId: s.peerId || null,
         charIdx: s.charIdx,
         team: s.team,
+        tag: s.type === 'BOT' ? '' : sanitizePlayerTag(s.tag),
         ready: true
     }));
 }
